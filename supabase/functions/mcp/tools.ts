@@ -876,4 +876,44 @@ const batchTools: Tool[] = [
   },
 ];
 
-export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools];
+// ── Rest (§13a.3): no picks, no notifications on a day off or vacation. ──
+const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
+const restTools: Tool[] = [
+  {
+    name: "set_day_off",
+    description: "Set the pastor's weekly day off (no picks or notifications that day), or 'none' to clear it.",
+    inputSchema: obj({ day: { type: "string", enum: [...DAYS, "none"] } }, ["day"]),
+    run: async (tx, a) => {
+      const day = oneOf(a, "day", [...DAYS, "none"])!;
+      await tx`delete from pastor_rest where pastor_id = auth.uid() and weekday is not null`;
+      if (day !== "none") await tx`insert into pastor_rest (church_id, pastor_id, weekday) values (my_church_id(), auth.uid(), ${DAYS.indexOf(day as typeof DAYS[number])})`;
+      return { day_off: day };
+    },
+  },
+  {
+    name: "add_time_off",
+    description: "Add a vacation or time-off range (inclusive). No picks or notifications during it.",
+    inputSchema: obj({ starts_on: { type: "string" }, ends_on: { type: "string" }, note: { type: "string" } }, ["starts_on", "ends_on"]),
+    run: async (tx, a) => {
+      const s = date(a, "starts_on", true)!, e = date(a, "ends_on", true)!;
+      if (e < s) throw new ToolError("ends_on is before starts_on.");
+      const [r] = await tx`insert into pastor_rest (church_id, pastor_id, starts_on, ends_on, note)
+                           values (my_church_id(), auth.uid(), ${s}, ${e}, ${str(a, "note", false)}) returning id`;
+      return { id: r.id, starts_on: s, ends_on: e };
+    },
+  },
+  {
+    name: "list_time_off",
+    description: "The pastor's day off and upcoming time off, and whether today is a rest day.",
+    inputSchema: obj({}),
+    annotations: { readOnlyHint: true },
+    run: async (tx) => {
+      const rows = await tx`select id, weekday, starts_on, ends_on, note from pastor_rest
+                            where pastor_id = auth.uid() and (weekday is not null or ends_on >= current_date) order by starts_on nulls first`;
+      const [t] = await tx`select pastor_resting() as r`;
+      return { resting_today: t.r, rest: rows.map((r) => ({ ...r, weekday: r.weekday === null ? null : DAYS[r.weekday] })) };
+    },
+  },
+];
+
+export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools];

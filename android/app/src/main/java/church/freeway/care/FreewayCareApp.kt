@@ -21,6 +21,7 @@ class FreewayCareApp : Application() {
             install(Postgrest)
         }
         SyncScheduler.schedulePeriodic(this)
+        church.freeway.care.notify.NudgeWorker.schedule(this)
     }
 }
 
