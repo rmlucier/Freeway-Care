@@ -1097,4 +1097,53 @@ const careTools: Tool[] = [
   },
 ];
 
-export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools, ...careTools];
+// ── Connectedness rings (§8c): the second and last rating. Same rules as Care Level.
+//    Claude never records a vibe check: a vibe is a human tap in the app. ──
+const RINGS = ["core", "connected", "fringe", "new"] as const;
+const ringTools: Tool[] = [
+  {
+    name: "connectedness",
+    description: `One person's ring (core, connected, fringe, or new), the reasons, and data vs. staff vibe. ${NEVER} Never use it to withhold care or leadership.`,
+    inputSchema: obj({ person: { type: "string" } }, ["person"]),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => {
+      const p = await person(tx, str(a, "person"));
+      const [r] = await tx`select * from connectedness_list() where person_id = ${p.id}`;
+      if (!r) throw new ToolError(`${p.name} has no ring (under 16, moved, or excluded from care).`);
+      return r;
+    },
+  },
+  {
+    name: "list_by_ring",
+    description: `Everyone in one ring with reasons, Care Level band and assigned pastor. Omit ring for counts per ring. disagreements_only=true lists where data and staff vibe are two rings apart. ${NEVER}`,
+    inputSchema: obj({ ring: { type: "string", enum: [...RINGS] }, disagreements_only: { type: "boolean" } }),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => {
+      const ring = oneOf(a, "ring", RINGS, false);
+      if (bool(a, "disagreements_only")) return await tx`select * from connectedness_list(${ring}) where disagree`;
+      if (!ring) return await tx`select ring, count(*)::int as people from connectedness_list() group by ring`;
+      return await tx`select * from connectedness_list(${ring})`;
+    },
+  },
+  {
+    name: "ring_movement",
+    description: `Who moved rings in the last N days (default 30). 'out' = dropped a ring (consider a pick, an invite, or asking someone close to them); 'in' = moved inward (celebrate the thing they joined, never the ring). ${NEVER}`,
+    inputSchema: obj({ days: { type: "integer", minimum: 7, maximum: 365 } }),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => await tx`select * from ring_movement(${a.days ? Number(a.days) : 30}::int)`,
+  },
+  {
+    name: "override_ring",
+    description: "Pastors only. Pin someone's ring (core, connected, fringe) with a one-line reason until a date (default 90 days). ring null clears the pin.",
+    inputSchema: obj({ person: { type: "string" }, ring: { type: ["string", "null"], enum: ["core", "connected", "fringe", null] }, reason: { type: "string" }, until: { type: "string" } }, ["person", "ring", "reason"]),
+    run: async (tx, a) => {
+      const p = await person(tx, str(a, "person"));
+      const ring = a.ring === null ? null : oneOf(a, "ring", ["core", "connected", "fringe"]);
+      const until = date(a, "until");
+      await tx`select override_ring(${p.id}::uuid, ${ring}, ${str(a, "reason")}, coalesce(${until}::date, current_date + 90))`;
+      return (await tx`select * from connectedness_list() where person_id = ${p.id}`)[0];
+    },
+  },
+];
+
+export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools, ...careTools, ...ringTools];

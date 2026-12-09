@@ -54,6 +54,7 @@ fun PersonScreen(id: String, onNote: (String) -> Unit, onOpenPerson: (String) ->
             }
             if (p.s("needs_care") == "true") Text("Needs care", color = MaterialTheme.colorScheme.error)
             PersonCareLevel(id, isPastor = true, onOpenPerson = onOpenPerson)
+            PersonRing(id, isPastor = true)
             Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (phone != null && p.s("do_not_text") != "true") Button(onClick = {
                     scope.launch { repo.logContact(id, "sms", "out", "tap_to_text") }; ctx.openText(phone, null)

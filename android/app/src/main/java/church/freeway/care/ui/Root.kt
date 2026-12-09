@@ -106,7 +106,7 @@ fun LockScreen(onUnlock: () -> Unit) {
     }
 }
 
-private val TOP_ROUTES = listOf("today", "people", "prayer", "promises", "sunday", "levels")
+private val TOP_ROUTES = listOf("today", "people", "prayer", "promises", "sunday", "levels", "rings")
 
 /** Set by MainActivity when the home-screen widget opens the app straight to a quick note. */
 object LaunchRequest {
@@ -144,16 +144,17 @@ fun HomeScreen() {
                 route.startsWith("person") -> "Person"; route.startsWith("note") -> "Quick note"
                 route == "people" -> "People"; route == "sunday" -> "Sunday"; route == "prayer" -> "Prayer"
                 route == "promises" -> "Promises"; route.startsWith("batch") -> "Batches"; route == "summary" -> "This week"
-                route == "setup" -> "Setup"; route == "levels" -> "Care levels"; route == "checkin" -> "Sunday check-in"; route == "share" -> "Who was that with?"; else -> "Today" }) },
+                route == "setup" -> "Setup"; route == "levels" -> "Care levels"; route == "rings" -> "Rings"; route == "vibe" -> "Vibe check"; route == "checkin" -> "Sunday check-in"; route == "share" -> "Who was that with?"; else -> "Today" }) },
                 navigationIcon = { if (nav.previousBackStackEntry != null && route !in TOP_ROUTES) TextButton(onClick = { nav.popBackStack() }) { Text("Back") } },
                 actions = {
                     if (role == "admin" && !route.startsWith("batch")) TextButton(onClick = { nav.navigate("batches") }) { Text("Batches") }
+                    if (!staff && route != "rings") TextButton(onClick = { nav.navigate("rings") }) { Text("Rings") }
                     if (!route.startsWith("setup")) TextButton(onClick = { nav.navigate("setup") }) { Text("Setup") }
                 })
         },
         bottomBar = {
             NavigationBar {
-                val tabs = if (staff) listOf("sunday" to "Sunday", "levels" to "Care levels")
+                val tabs = if (staff) listOf("sunday" to "Sunday", "levels" to "Care levels", "rings" to "Rings")
                     else listOf("today" to "Today", "people" to "People", "prayer" to "Prayer", "promises" to "Promises", "sunday" to "Sunday")
                 tabs.forEach { (r, label) ->
                     NavigationBarItem(selected = route == r, icon = {}, label = { Text(label) }, onClick = {
@@ -172,6 +173,9 @@ fun HomeScreen() {
             composable("today") { TodayScreen(onOpenPerson = { nav.navigate("person/$it") }, onNote = { nav.navigate("note?source=app&person=$it") },
                 onSummary = { nav.navigate("summary") }) }
             composable("summary") { SummaryScreen() }
+            composable("rings") { RingsScreen(onOpenPerson = if (staff) null else { id -> nav.navigate("person/$id") },
+                onVibe = { nav.navigate("vibe") }) }
+            composable("vibe") { VibeScreen(onDone = { nav.popBackStack() }) }
             composable("levels") { CareLevelsScreen(onOpenPerson = if (staff) null else { id -> nav.navigate("person/$id") }) }
             composable("people") { PeopleScreen(onOpenPerson = { nav.navigate("person/$it") }) }
             composable("sunday") { SundayScreen(isStaff = staff, onCheckin = { nav.navigate("checkin") }) }

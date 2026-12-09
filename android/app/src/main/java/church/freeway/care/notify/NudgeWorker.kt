@@ -38,12 +38,18 @@ class NudgeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
             android.os.Build.VERSION.SDK_INT >= 33) return Result.success()
         return try {
             val role = sb.from("pastors").select { filter { eq("id", me) } }.decodeList<JsonObject>().firstOrNull()?.s("role")
-            if (role == "staff") return Result.success()
-            val resting = (sb.postgrest.rpc("pastor_resting").decodeAs<JsonPrimitive>()).content == "true"
+            val resting = role != "staff" && (sb.postgrest.rpc("pastor_resting").decodeAs<JsonPrimitive>()).content == "true"
             if (resting) return Result.success()
             val state = app.db.syncState()
             val now = LocalDateTime.now()
             val today = now.toLocalDate().toString()
+            // Monthly vibe check: pastors and staff alike.
+            if (NudgeLogic.vibeDue(now, state.get("n_vibe"), state.get("vibe_day")?.toIntOrNull() ?: 1)) {
+                val n = sb.postgrest.rpc("vibe_queue").decodeList<JsonObject>().size
+                if (n > 0) notify(3, "Vibe check: $n people, about 2 minutes", "vibe")
+                state.put(SyncStateEntity("n_vibe", today.take(7)))
+            }
+            if (role == "staff") return Result.success()
 
             if (NudgeLogic.todayDue(now, state.get("n_today"))) {
                 val rows = sb.postgrest.rpc("get_today").decodeList<JsonObject>()
