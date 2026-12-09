@@ -130,9 +130,10 @@ fun HomeScreen() {
             TopAppBar(title = { Text(when {
                 route.startsWith("person") -> "Person"; route.startsWith("note") -> "Quick note"
                 route == "people" -> "People"; route == "sunday" -> "Sunday"; route == "prayer" -> "Prayer"
-                route == "promises" -> "Promises"; else -> "Today" }) },
+                route == "promises" -> "Promises"; route.startsWith("batch") -> "Batches"; else -> "Today" }) },
                 navigationIcon = { if (nav.previousBackStackEntry != null && route !in TOP_ROUTES) TextButton(onClick = { nav.popBackStack() }) { Text("Back") } },
                 actions = {
+                    if (role == "admin" && !route.startsWith("batch")) TextButton(onClick = { nav.navigate("batches") }) { Text("Batches") }
                     TextButton(onClick = {
                         scope.launch {
                             // Signing out wipes the phone copy. Nothing pastoral stays on a signed-out device.
@@ -164,6 +165,8 @@ fun HomeScreen() {
             composable("people") { PeopleScreen(onOpenPerson = { nav.navigate("person/$it") }) }
             composable("sunday") { SundayScreen(isStaff = staff) }
             composable("prayer") { PrayerScreen(onOpenPerson = { nav.navigate("person/$it") }) }
+            composable("batches") { BatchesScreen(onOpen = { nav.navigate("batch/$it") }) }
+            composable("batch/{id}") { e -> BatchScreen(e.arguments?.getString("id") ?: "") }
             composable("promises") { PromisesScreen(onOpenPerson = { nav.navigate("person/$it") }) }
             composable("person/{id}") { e -> PersonScreen(e.arguments?.getString("id") ?: "", onNote = { nav.navigate("note?source=app&person=$it") }) }
             composable("note?source={source}&person={person}",
