@@ -1,0 +1,197 @@
+// Freeway Care · Planning Center People → app sync (SPEC §10, §16).
+// PCO is the master for basics. A field a pastor edited in the app is never
+// overwritten silently: if PCO changes it too, a pco_conflicts row is created.
+// Runs as the database owner (system), so writes are audited with via='system'.
+import type { Sql } from "npm:postgres@3.4.7";
+
+export const SYNCED_FIELDS = ["first_name", "last_name", "nickname", "gender", "birthdate", "phone_e164", "email", "photo_url"] as const;
+type Field = typeof SYNCED_FIELDS[number];
+type Vals = Record<Field, string | null>;
+
+export interface PcoCreds { appId: string; secret: string }
+export type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
+
+interface JsonApi { data: Item[]; included?: Item[]; links?: { next?: string } }
+interface Item { id: string; type: string; attributes: Record<string, unknown>; relationships?: Record<string, { data: { id: string; type: string } | { id: string; type: string }[] | null }> }
+
+export interface SyncResult { seen: number; created: number; updated: number; skipped: number; conflicts: number }
+
+const BASE = "https://api.planningcenteronline.com/people/v2/people?per_page=100&include=emails,phone_numbers,households";
+
+function e164(raw: unknown): string | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  if (raw.startsWith("+")) return "+" + raw.slice(1).replace(/\D/g, "");
+  const d = raw.replace(/\D/g, "");
+  if (d.length === 10) return "+1" + d;
+  if (d.length === 11 && d.startsWith("1")) return "+" + d;
+  return null;
+}
+function gender(raw: unknown): "m" | "f" | null {
+  const g = String(raw ?? "").toLowerCase();
+  return g.startsWith("m") ? "m" : g.startsWith("f") ? "f" : null;
+}
+function rel(item: Item, key: string): { id: string; type: string }[] {
+  const d = item.relationships?.[key]?.data;
+  return !d ? [] : Array.isArray(d) ? d : [d];
+}
+
+/** Pull every person (all pages) from PCO People. */
+export async function fetchPco(creds: PcoCreds, fetchFn: FetchFn = fetch) {
+  const auth = "Basic " + btoa(`${creds.appId}:${creds.secret}`);
+  const people: Item[] = [];
+  const included = new Map<string, Item>();
+  let url: string | undefined = BASE;
+  for (let page = 0; url && page < 200; page++) {
+    const res = await fetchFn(url, { headers: { authorization: auth, accept: "application/json" } });
+    if (res.status === 429) {   // PCO rate limit: wait and retry the same page
+      await new Promise((r) => setTimeout(r, 1000 * Number(res.headers.get("retry-after") ?? 20)));
+      page--; continue;
+    }
+    if (!res.ok) throw new Error(`PCO ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    const body = await res.json() as JsonApi;
+    people.push(...body.data);
+    for (const i of body.included ?? []) included.set(`${i.type}:${i.id}`, i);
+    url = body.links?.next;
+  }
+  return { people, included };
+}
+
+function toVals(p: Item, included: Map<string, Item>): { vals: Vals; household: Item | null; inactive: boolean; membership: string } {
+  const a = p.attributes;
+  const phones = rel(p, "phone_numbers").map((r) => included.get(`PhoneNumber:${r.id}`)).filter(Boolean) as Item[];
+  const mobile = phones.find((x) => x.attributes.primary && /mobile|cell/i.test(String(x.attributes.location)))
+    ?? phones.find((x) => /mobile|cell/i.test(String(x.attributes.location)))
+    ?? phones.find((x) => x.attributes.primary) ?? phones[0];
+  const emails = rel(p, "emails").map((r) => included.get(`Email:${r.id}`)).filter(Boolean) as Item[];
+  const email = emails.find((x) => x.attributes.primary) ?? emails[0];
+  const hh = rel(p, "households").map((r) => included.get(`Household:${r.id}`)).filter(Boolean)[0] ?? null;
+  const avatar = typeof a.avatar === "string" && !/default|no_photo/i.test(a.avatar) ? a.avatar : null;
+  return {
+    vals: {
+      first_name: (a.first_name as string) || null,
+      last_name: (a.last_name as string) || null,
+      nickname: (a.nickname as string) || null,
+      gender: gender(a.gender),
+      birthdate: (a.birthdate as string) || null,
+      phone_e164: mobile ? (e164(mobile.attributes.e164) ?? e164(mobile.attributes.number)) : null,
+      email: email ? String(email.attributes.address).toLowerCase() : null,
+      photo_url: avatar,
+    },
+    household: hh,
+    inactive: String(a.status ?? "active") === "inactive",
+    membership: String(a.membership ?? ""),
+  };
+}
+
+export async function syncPco(sql: Sql, churchId: string, creds: PcoCreds, fetchFn: FetchFn = fetch): Promise<SyncResult> {
+  const [run] = await sql`insert into pco_sync_runs (church_id) values (${churchId}) returning id`;
+  const r: SyncResult = { seen: 0, created: 0, updated: 0, skipped: 0, conflicts: 0 };
+  try {
+    const { people, included } = await fetchPco(creds, fetchFn);
+    const allow = new Set((await sql`select pco_id from pco_import_allowlist where church_id = ${churchId}`).map((x) => x.pco_id));
+    const pastors = await sql`select id, gender from pastors where church_id = ${churchId} and active and role in ('admin','pastor') order by created_at`;
+
+    for (const p of people) {
+      r.seen++;
+      if (allow.size && !allow.has(p.id)) { r.skipped++; continue; }
+      const { vals, household, inactive, membership } = toVals(p, included);
+      if (!vals.first_name) { r.skipped++; continue; }
+
+      await sql.begin(async (tx) => {
+        // household (PCO-owned)
+        let householdId: string | null = null;
+        if (household) {
+          const [h] = await tx`
+            insert into households (church_id, name, pco_household_id) values (${churchId}, ${String(household.attributes.name ?? "Household")}, ${household.id})
+            on conflict (church_id, pco_household_id) do update set name = excluded.name
+            returning id`;
+          householdId = h.id;
+        }
+
+        let [cur] = await tx`select * from people where church_id = ${churchId} and pco_id = ${p.id}`;
+        if (!cur && vals.phone_e164) {   // link a person entered by hand before PCO knew about them
+          [cur] = await tx`select * from people where church_id = ${churchId} and pco_id is null and phone_e164 = ${vals.phone_e164}`;
+          if (cur) await tx`update people set pco_id = ${p.id} where id = ${cur.id}`;
+        }
+
+        if (!cur) {
+          const assigned = pastors.find((x) => x.gender === vals.gender)?.id ?? null;
+          const status = /member/i.test(membership) ? "member" : "guest";
+          // A phone already used by someone else can't be inserted; keep the person, drop the phone, flag it.
+          const clash = vals.phone_e164
+            ? (await tx`select 1 from people where church_id = ${churchId} and phone_e164 = ${vals.phone_e164}`).length > 0 : false;
+          const [ins] = await tx`
+            insert into people (church_id, household_id, pco_id, first_name, last_name, nickname, gender, birthdate,
+                                phone_e164, email, photo_url, status, assigned_pastor, pco_values, first_visit_on)
+            values (${churchId}, ${householdId}, ${p.id}, ${vals.first_name}, ${vals.last_name}, ${vals.nickname}, ${vals.gender},
+                    ${vals.birthdate}, ${clash ? null : vals.phone_e164}, ${vals.email}, ${vals.photo_url}, ${status},
+                    ${assigned}, ${tx.json(vals as unknown as Record<string, string>)}, ${status === "guest" ? String(p.attributes.created_at ?? "").slice(0, 10) || null : null})
+            returning id`;
+          if (clash) {
+            await tx`insert into pco_conflicts (church_id, person_id, field, app_value, pco_value, note)
+                     values (${churchId}, ${ins.id}, 'phone_e164', null, ${vals.phone_e164}, 'Another person already has this phone number')
+                     on conflict do nothing`;
+            r.conflicts++;
+          }
+          r.created++;
+          return;
+        }
+
+        const last = (cur.pco_values ?? {}) as Partial<Vals>;
+        const set: Record<string, unknown> = {};
+        const snapshot: Partial<Vals> = { ...last };
+        for (const f of SYNCED_FIELDS) {
+          const incoming = vals[f];
+          const app = cur[f] instanceof Date ? (cur[f] as Date).toISOString().slice(0, 10) : (cur[f] ?? null);
+          if (f in last && incoming === last[f]) continue;          // PCO unchanged → pastor's value stands
+          snapshot[f] = incoming;
+          if (app === incoming) continue;                          // already the same
+          const pastorEdited = f in last ? app !== last[f] : app !== null;
+          if (!pastorEdited) {
+            set[f] = incoming;
+          } else {
+            const ins = await tx`
+              insert into pco_conflicts (church_id, person_id, field, app_value, pco_value)
+              values (${churchId}, ${cur.id}, ${f}, ${app === null ? null : String(app)}, ${incoming})
+              on conflict (person_id, field) where resolved_at is null
+              do update set pco_value = excluded.pco_value, detected_at = now()
+              returning (xmax = 0) as inserted`;
+            if (ins[0]?.inserted) r.conflicts++;
+          }
+        }
+        if (householdId && householdId !== cur.household_id) set.household_id = householdId;
+        if (inactive && !cur.pco_values?.inactive) {
+          await tx`insert into pco_conflicts (church_id, person_id, field, app_value, pco_value, note)
+                   values (${churchId}, ${cur.id}, 'pco_status', ${cur.status}, 'inactive', 'Marked inactive in PCO. Decide whether to change their status here.')
+                   on conflict do nothing`;
+          r.conflicts++;
+        }
+        if ("phone_e164" in set && set.phone_e164) {
+          const clash = (await tx`select 1 from people where church_id = ${churchId} and phone_e164 = ${String(set.phone_e164)} and id <> ${cur.id}`).length > 0;
+          if (clash) {
+            delete set.phone_e164;
+            await tx`insert into pco_conflicts (church_id, person_id, field, app_value, pco_value, note)
+                     values (${churchId}, ${cur.id}, 'phone_e164', ${cur.phone_e164}, ${vals.phone_e164}, 'Another person already has this phone number')
+                     on conflict do nothing`;
+            r.conflicts++;
+          }
+        }
+        const newSnap = { ...snapshot, inactive };
+        const changed = Object.keys(set).length > 0;
+        if (changed || JSON.stringify(newSnap) !== JSON.stringify(cur.pco_values ?? {})) {
+          // deno-lint-ignore no-explicit-any
+          const row: Record<string, any> = { ...set, pco_values: tx.json(newSnap as unknown as Record<string, string>) };
+          await tx`update people set ${tx(row)} where id = ${cur.id}`;
+        }
+        if (changed) r.updated++;
+      });
+    }
+    await sql`update pco_sync_runs set finished_at = now(), ok = true, seen = ${r.seen}, created = ${r.created},
+              updated = ${r.updated}, skipped = ${r.skipped}, conflicts = ${r.conflicts} where id = ${run.id}`;
+    await sql`update churches set pco_last_sync_at = now() where id = ${churchId}`;
+    return r;
+  } catch (e) {
+    await sql`update pco_sync_runs set finished_at = now(), ok = false, error = ${String((e as Error).message).slice(0, 500)} where id = ${run.id}`;
+    throw e;
+  }
+}

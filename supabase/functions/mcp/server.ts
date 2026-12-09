@@ -3,7 +3,7 @@
 // query inside a transaction as that pastor (role authenticated + JWT claims),
 // so Postgres RLS decides what Claude can see — exactly what the pastor can see.
 import type { Sql, TransactionSql } from "npm:postgres@3.4.7";
-import { tools, ToolError } from "./tools.ts";
+import { tools, ToolError, type Deps } from "./tools.ts";
 
 export const SUPPORTED_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
@@ -70,7 +70,7 @@ function json(body: unknown, status = 200, extra: Record<string, string> = {}): 
   });
 }
 
-export function makeHandler(sql: Sql) {
+export function makeHandler(sql: Sql, deps: Deps = {}) {
   return async (req: Request): Promise<Response> => {
     if (req.method === "GET" || req.method === "DELETE") {
       return json(rpcError(null, -32000, "Method not allowed: stateless server, POST only"), 405, { allow: "POST" });
@@ -113,7 +113,14 @@ export function makeHandler(sql: Sql) {
         if (!tool) return json(rpcError(id, -32602, `Unknown tool: ${name}`));
         const args = (params?.arguments ?? {}) as Json;
         try {
-          const out = await asPastor(sql, caller, (tx) => tool.run(tx, args, caller));
+          let out: unknown;
+          if (tool.runSystem) {
+            // System tools (e.g. PCO sync) touch every row, so they're admin-only and run as the DB owner.
+            if (caller.role !== "admin") throw new ToolError("Only the admin can run this.");
+            out = await tool.runSystem(sql, args, caller, deps);
+          } else {
+            out = await asPastor(sql, caller, (tx) => tool.run!(tx, args, caller));
+          }
           return json(rpcResult(id, { content: [{ type: "text", text: JSON.stringify(out, null, 1) }] }));
         } catch (e) {
           const text = e instanceof ToolError ? e.message

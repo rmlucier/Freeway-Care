@@ -18,3 +18,15 @@ Treat that URL like a password. To revoke: `update mcp_tokens set revoked_at = n
 
 ## Local
 `npx supabase db start` then `ops/test-mcp.sh`.
+
+## Planning Center (PCO) sync
+1. Create a Personal Access Token at https://api.planningcenteronline.com/oauth/applications (bottom: "Personal Access Tokens").
+2. Supabase → Edge Functions → Secrets: add `PCO_APP_ID` (Application ID) and `PCO_SECRET` (Secret).
+3. Ask Claude: "sync PCO". Then "any PCO conflicts?"
+
+Pilot (10 men only): add their PCO ids first:
+```sql
+insert into pco_import_allowlist (church_id, pco_id, label)
+select id, '12345678', 'Dave' from churches;
+```
+Empty allowlist = import everyone.
