@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
-        with: { version: latest }
+        with: { version: 3.5.0 }
       - run: sudo apt-get update && sudo apt-get install -y postgresql-client
       - name: Start local database (migrations + fake seed)
         run: supabase db start
