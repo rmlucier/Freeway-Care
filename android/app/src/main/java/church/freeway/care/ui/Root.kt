@@ -144,7 +144,7 @@ fun HomeScreen() {
                 route.startsWith("person") -> "Person"; route.startsWith("note") -> "Quick note"
                 route == "people" -> "People"; route == "sunday" -> "Sunday"; route == "prayer" -> "Prayer"
                 route == "promises" -> "Promises"; route.startsWith("batch") -> "Batches"; route == "summary" -> "This week"
-                route == "setup" -> "Setup"; route == "levels" -> "Care levels"; route == "rings" -> "Rings"; route == "vibe" -> "Vibe check"; route == "checkin" -> "Sunday check-in"; route == "share" -> "Who was that with?"; else -> "Today" }) },
+                route == "setup" -> "Setup"; route == "levels" -> "Care levels"; route == "rings" -> "Rings"; route == "vibe" -> "Vibe check"; route == "network" -> "Network"; route == "checkin" -> "Sunday check-in"; route == "share" -> "Who was that with?"; else -> "Today" }) },
                 navigationIcon = { if (nav.previousBackStackEntry != null && route !in TOP_ROUTES) TextButton(onClick = { nav.popBackStack() }) { Text("Back") } },
                 actions = {
                     if (role == "admin" && !route.startsWith("batch")) TextButton(onClick = { nav.navigate("batches") }) { Text("Batches") }
@@ -174,7 +174,8 @@ fun HomeScreen() {
                 onSummary = { nav.navigate("summary") }) }
             composable("summary") { SummaryScreen() }
             composable("rings") { RingsScreen(onOpenPerson = if (staff) null else { id -> nav.navigate("person/$id") },
-                onVibe = { nav.navigate("vibe") }) }
+                onVibe = { nav.navigate("vibe") }, onNetwork = { nav.navigate("network") }) }
+            composable("network") { NetworkScreen(onOpenPerson = if (staff) null else { id -> nav.navigate("person/$id") }) }
             composable("vibe") { VibeScreen(onDone = { nav.popBackStack() }) }
             composable("levels") { CareLevelsScreen(onOpenPerson = if (staff) null else { id -> nav.navigate("person/$id") }) }
             composable("people") { PeopleScreen(onOpenPerson = { nav.navigate("person/$it") }) }
