@@ -2,7 +2,7 @@
 // transaction as the calling pastor, so RLS limits what it can see or change.
 // No tool sends a text, approves a draft, or hard-deletes anything.
 import type { Sql, TransactionSql } from "npm:postgres@3.4.7";
-import { syncCheckIns, syncPco, type FetchFn, type PcoCreds } from "../_shared/pco.ts";
+import { syncCheckIns, syncGroups, syncPco, type FetchFn, type PcoCreds } from "../_shared/pco.ts";
 
 export class ToolError extends Error {}
 type Args = Record<string, unknown>;
@@ -508,16 +508,18 @@ const pcoTools: Tool[] = [
       if (!creds.appId || !creds.secret) throw new ToolError("PCO isn't connected yet: PCO_APP_ID and PCO_SECRET are missing from Supabase secrets.");
       const r = await syncPco(sql, c.churchId, creds, deps.pcoFetch);
       // People done → pull recent kids' check-ins into attendance. A failure here doesn't undo the people sync.
-      let checkins: unknown = undefined;
+      let checkins: unknown = undefined, groups: unknown = undefined;
       if (r.done && !r.busy) {
         try { checkins = await syncCheckIns(sql, c.churchId, creds, deps.pcoFetch); }
         catch (e) { checkins = { error: `Check-ins not synced: ${(e as Error).message}. People sync is fine.` }; }
+        try { groups = await syncGroups(sql, c.churchId, creds, deps.pcoFetch); }
+        catch (e) { groups = { error: `Groups/teams not synced: ${(e as Error).message}. People sync is fine.` }; }
       }
       const note = r.busy ? "Another sync is working right now. Wait a minute, then call pco_sync again."
         : !r.done ? `Not finished: ${r.pages} PCO pages done so far. Call pco_sync again to continue.`
         : r.conflicts ? "Done. Some fields differ between PCO and what a pastor entered (often a shared family phone). Use list_pco_conflicts."
         : "Done.";
-      return { ...r, checkins, note };
+      return { ...r, checkins, groups, note };
     },
   },
   {
@@ -587,6 +589,21 @@ const attendanceTools: Tool[] = [
       }
       return { date: day, marked: found.map((p) => p.name), newly_added: added, unresolved };
     },
+  },
+  {
+    name: "care_pool_summary",
+    description: "How many people are in the database vs. the care pool, and why they're in it (kids' check-ins, marked attendance, groups/serve teams, confirmed by a pastor, new guest, recent contact).",
+    inputSchema: obj({}),
+    annotations: { readOnlyHint: true },
+    run: async (tx) => (await tx`
+      select count(*)::int as all_people,
+             count(*) filter (where in_care_pool(p))::int as in_pool,
+             count(*) filter (where in_care_pool(p) and (p.birthdate is null or age_years(p.birthdate) >= 18))::int as adults_in_pool,
+             count(*) filter (where exists (select 1 from attendance a where a.person_id = p.id and a.service_date >= current_date - 56)))::int as attended_8_weeks,
+             count(*) filter (where exists (select 1 from group_members gm join groups g on g.id = gm.group_id where gm.person_id = p.id and not g.archived and g.kind = 'serve_team'))::int as on_serve_team,
+             count(*) filter (where exists (select 1 from group_members gm join groups g on g.id = gm.group_id where gm.person_id = p.id and not g.archived and g.kind <> 'serve_team'))::int as in_group,
+             count(*) filter (where p.care_confirmed_at is not null)::int as confirmed_by_pastor
+      from people p where p.status not in ('moved','left','deceased')`)[0],
   },
   {
     name: "suggest_care_pool",

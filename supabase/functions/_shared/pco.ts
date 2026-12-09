@@ -258,3 +258,74 @@ export async function syncCheckIns(sql: Sql, churchId: string, creds: PcoCreds, 
   r.done = !url;
   return r;
 }
+
+// ── Groups (PCO Groups) + serve teams (PCO Services) → groups / group_members ──
+export interface GroupsResult { groups: number; teams: number; memberships: number; removed: number; unknown_people: number }
+
+function groupKind(name: string): string {
+  if (/women|ladies/i.test(name)) return "womens";
+  if (/\bmen'?s?\b|\bmen\b/i.test(name)) return "mens";
+  if (/youth|student|teen/i.test(name)) return "youth";
+  return "small_group";
+}
+
+async function allPages(url: string, creds: PcoCreds, fetchFn: FetchFn) {
+  const out: Item[] = [];
+  let next: string | null = url;
+  for (let i = 0; next && i < 50; i++) {
+    const page = await fetchPcoPage(next, creds, fetchFn);
+    out.push(...page.people);
+    next = page.next;
+  }
+  return out;
+}
+
+export async function syncGroups(sql: Sql, churchId: string, creds: PcoCreds, fetchFn: FetchFn = fetch): Promise<GroupsResult> {
+  const r: GroupsResult = { groups: 0, teams: 0, memberships: 0, removed: 0, unknown_people: 0 };
+  const startedAt = new Date().toISOString();
+  const sources: { key: string; name: string; kind: string; members: string; isTeam: boolean }[] = [];
+
+  for (const g of await allPages("https://api.planningcenteronline.com/groups/v2/groups?per_page=100", creds, fetchFn)) {
+    if (g.attributes.archived_at) continue;
+    const name = String(g.attributes.name ?? "Group");
+    sources.push({ key: g.id, name, kind: groupKind(name), isTeam: false,
+      members: `https://api.planningcenteronline.com/groups/v2/groups/${g.id}/memberships?per_page=100` });
+  }
+  for (const t of await allPages("https://api.planningcenteronline.com/services/v2/teams?per_page=100", creds, fetchFn)) {
+    if (t.attributes.archived_at) continue;
+    sources.push({ key: `svc:${t.id}`, name: String(t.attributes.name ?? "Team"), kind: "serve_team", isTeam: true,
+      members: `https://api.planningcenteronline.com/services/v2/teams/${t.id}/people?per_page=100` });
+  }
+
+  const pcoToApp = new Map<string, string>(
+    (await sql`select pco_id, id from people where church_id = ${churchId} and pco_id is not null`).map((x) => [x.pco_id, x.id]));
+
+  for (const s of sources) {
+    s.isTeam ? r.teams++ : r.groups++;
+    const [g] = await sql`
+      insert into groups (church_id, name, kind, pco_group_id, archived) values (${churchId}, ${s.name}, ${s.kind}, ${s.key}, false)
+      on conflict (church_id, pco_group_id) do update set name = excluded.name, archived = false
+      returning id`;
+    for (const m of await allPages(s.members, creds, fetchFn)) {
+      // Groups: Membership → person relationship. Services: the item is the Person itself.
+      const pcoPerson = s.isTeam ? m.id : rel(m, "person")[0]?.id;
+      const personId = pcoPerson ? pcoToApp.get(pcoPerson) : undefined;
+      if (!personId) { r.unknown_people++; continue; }
+      const role = s.isTeam ? null : (String(m.attributes.role ?? "member") || null);
+      const joined = !s.isTeam && m.attributes.joined_at ? String(m.attributes.joined_at).slice(0, 10) : null;
+      await sql`
+        insert into group_members (group_id, person_id, role, joined_on, source, pco_seen_at)
+        values (${g.id}, ${personId}, ${role}, ${joined}, 'pco', now())
+        on conflict (group_id, person_id) do update set pco_seen_at = now(), role = coalesce(excluded.role, group_members.role)`;
+      r.memberships++;
+      if (role === "leader") await sql`update groups set leader_person_id = ${personId} where id = ${g.id}`;
+    }
+    r.removed += (await sql`delete from group_members where group_id = ${g.id} and source = 'pco'
+                            and pco_seen_at < ${startedAt} returning 1`).length;
+  }
+  // Groups/teams gone or archived in PCO
+  const keys = sources.map((s) => s.key);
+  await sql`update groups set archived = true where church_id = ${churchId} and pco_group_id is not null
+            and not (pco_group_id = any(${keys}))`;
+  return r;
+}
