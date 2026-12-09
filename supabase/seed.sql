@@ -35,7 +35,7 @@ insert into public.households (id, church_id, name) values
 
 -- People (all fictional; phones are 555-01xx)
 insert into public.people (id, church_id, household_id, first_name, last_name, gender, birthdate, status, closeness, assigned_pastor, notes_consent, first_visit_on, phone_e164) values
-  ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-00000000c001','00000000-0000-0000-0000-0000000000d1','Practice','Pete','m','1978-03-14','member','close','00000000-0000-0000-0000-0000000000a1',true,null,'+15550100001'),
+  ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-00000000c001','00000000-0000-0000-0000-0000000000d1','Pete','Practice','m','1978-03-14','member','close','00000000-0000-0000-0000-0000000000a1',true,null,'+15550100001'),
   ('00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-00000000c001','00000000-0000-0000-0000-0000000000d1','Paula','Practice','f','1980-07-02','member','regular','00000000-0000-0000-0000-0000000000a2',true,null,'+15550100002'),
   ('00000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-00000000c001','00000000-0000-0000-0000-0000000000d1','Parker','Practice','m',(current_date - interval '16 years 3 months')::date,'regular','newer','00000000-0000-0000-0000-0000000000a1',false,null,'+15550100003'),
   ('00000000-0000-0000-0000-000000000004','00000000-0000-0000-0000-00000000c001','00000000-0000-0000-0000-0000000000d1','Penny','Practice','f',(current_date - interval '10 years')::date,'regular','newer',null,false,null,'+15550100004'),

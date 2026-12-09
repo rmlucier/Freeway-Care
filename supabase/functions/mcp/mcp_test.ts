@@ -1,0 +1,162 @@
+// Connector tests against LOCAL Supabase (fake seed). Run: ops/test-mcp.sh
+// Covers SPEC §16: per-pastor visibility through Claude, no send/approve/delete tools,
+// every Claude write audited, consent and confirmation guards.
+import postgres from "npm:postgres@3.4.7";
+import { assert, assertEquals, assertMatch } from "jsr:@std/assert@1";
+import { makeHandler, sha256Hex } from "./server.ts";
+
+const DB = Deno.env.get("LOCAL_DB_URL") ?? "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
+if (!/127\.0\.0\.1|localhost/.test(DB)) throw new Error("Refusing to run tests against a non-local database");
+const sql = postgres(DB, { max: 3, onnotice: () => {} });
+const handler = makeHandler(sql);
+
+const ROY = "00000000-0000-0000-0000-0000000000a1";
+const ELISSA = "00000000-0000-0000-0000-0000000000a2";
+const STAFF = "00000000-0000-0000-0000-0000000000a3";
+const OTHER = "00000000-0000-0000-0000-0000000000b1";
+
+async function mint(pastor: string): Promise<string> {
+  const tok = "fwc_" + crypto.randomUUID().replaceAll("-", "") + crypto.randomUUID().replaceAll("-", "");
+  await sql`insert into mcp_tokens (church_id, pastor_id, kind, token_hash)
+            select church_id, id, 'claude', ${await sha256Hex(tok)} from pastors where id = ${pastor}`;
+  return tok;
+}
+const tok: Record<string, string> = {};
+
+let n = 0;
+async function rpc(token: string | null, method: string, params: unknown = {}) {
+  const res = await handler(new Request("http://x/functions/v1/mcp", {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ jsonrpc: "2.0", id: ++n, method, params }),
+  }));
+  return { status: res.status, body: res.status === 202 ? null : await res.json() };
+}
+async function call(who: string, name: string, args: Record<string, unknown> = {}) {
+  const { body } = await rpc(tok[who], "tools/call", { name, arguments: args });
+  const r = body.result;
+  return { isError: !!r?.isError, text: r?.content?.[0]?.text as string, data: r?.isError ? null : JSON.parse(r.content[0].text) };
+}
+
+Deno.test.beforeAll(async () => {
+  for (const [k, id] of Object.entries({ roy: ROY, elissa: ELISSA, staff: STAFF, other: OTHER })) tok[k] = await mint(id);
+});
+Deno.test.afterAll(async () => { await sql`delete from mcp_tokens`; await sql.end(); });
+
+Deno.test("no token or a bad token is rejected", async () => {
+  assertEquals((await rpc(null, "tools/list")).status, 401);
+  assertEquals((await rpc("fwc_" + "0".repeat(64), "tools/list")).status, 401);
+});
+
+Deno.test("revoked token is rejected", async () => {
+  const t = await mint(ROY);
+  await sql`update mcp_tokens set revoked_at = now() where token_hash = ${await sha256Hex(t)}`;
+  assertEquals((await rpc(t, "tools/list")).status, 401);
+});
+
+Deno.test("staff can't use the connector", async () => {
+  assertEquals((await rpc(tok.staff, "tools/list")).status, 403);
+});
+
+Deno.test("token in the URL path works (for Claude custom connector URLs)", async () => {
+  const res = await handler(new Request(`http://x/functions/v1/mcp/${tok.roy}`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+  }));
+  assertEquals(res.status, 200);
+});
+
+Deno.test("initialize negotiates version and names the pastor", async () => {
+  const { body } = await rpc(tok.roy, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+  assertEquals(body.result.protocolVersion, "2025-06-18");
+  assertMatch(body.result.instructions, /Pastor Roy/);
+});
+
+Deno.test("no tool can send, approve, or delete", async () => {
+  const { body } = await rpc(tok.roy, "tools/list");
+  const names: string[] = body.result.tools.map((t: { name: string }) => t.name);
+  assert(names.length >= 20, `expected many tools, got ${names.length}`);
+  for (const n of names) assert(!/send|approve|delete|remove|submit/i.test(n), `forbidden tool: ${n}`);
+});
+
+Deno.test("Elissa's token can't read Roy's unshared care items; Roy's can", async () => {
+  const roy = await call("roy", "get_person", { person: "Dave Demo" });
+  assertEquals(roy.data.care.private_notes.length, 1);
+  const el = await call("elissa", "get_person", { person: "Dave Demo" });
+  assertEquals(el.data.care.private_notes.length, 0);
+  const elPrayer = await call("elissa", "list_prayer", { status: "all" });
+  assert(elPrayer.data.every((r: { person: string }) => r.person === "Paula Practice"), "Elissa sees only her prayer");
+});
+
+Deno.test("care reads through Claude are audited with via=claude", async () => {
+  await sql`delete from audit_log where via = 'claude' and action = 'read'`;
+  await call("roy", "list_prayer", { status: "all" });
+  const [{ count }] = await sql`select count(*)::int from audit_log where via = 'claude' and action = 'read' and actor = ${ROY}`;
+  assert(count >= 1);
+});
+
+Deno.test("every Claude write lands in audit_log as that pastor", async () => {
+  const before = (await sql`select count(*)::int as c from audit_log where via = 'claude' and action <> 'read'`)[0].c;
+  const pr = await call("roy", "add_prayer_request", { person: "Pete Practice", request: "test", check_back_on: "2027-01-05" });
+  assert(!pr.isError, pr.text);
+  await call("roy", "add_promise", { person: "Pete Practice", promise: "Coffee Thursday" });
+  await call("roy", "log_contact", { person: "Pete Practice", channel: "call", direction: "out" });
+  await call("roy", "add_note", { person: "Pete Practice", text: "Talked about work" });
+  const after = (await sql`select count(*)::int as c from audit_log where via = 'claude' and action <> 'read' and actor = ${ROY}`)[0].c;
+  assertEquals(after - before, 4);
+  await sql`delete from prayer_requests where request = 'test'`;
+  await sql`delete from promises where promise = 'Coffee Thursday'`;
+  await sql`delete from contact_events where source = 'claude'`;
+  await sql`delete from quick_notes where body = 'Talked about work'`;
+});
+
+Deno.test("ambiguous names return candidates instead of guessing", async () => {
+  const r = await call("roy", "get_person", { person: "Practice" });
+  assert(r.isError);
+  assertMatch(r.text, /matches \d people/);
+});
+
+Deno.test("no notes consent → profile notes refused, family dates allowed", async () => {
+  const r = await call("roy", "add_profile_item", { person: "Mark Mockup", kind: "interest", interest: "golf" });
+  assert(r.isError); assertMatch(r.text, /consent/);
+  const f = await call("roy", "add_profile_item", { person: "Mark Mockup", kind: "family", relation: "daughter", name: "Mia", birthdate: "2014-05-01" });
+  assert(!f.isError, f.text);
+  await sql`delete from relationships where name = 'Mia'`;
+});
+
+Deno.test("status change needs confirmation", async () => {
+  const r = await call("roy", "update_person", { person: "Mark Mockup", status: "left" });
+  assert(r.isError); assertMatch(r.text, /confirmed=true/);
+  const ok = await call("roy", "update_person", { person: "Mark Mockup", path_stage: "connect" });
+  assert(!ok.isError, ok.text);
+});
+
+Deno.test("Elissa can't edit Roy's prayer request through Claude", async () => {
+  const [pr] = await sql`select id from prayer_requests where author_pastor = ${ROY} limit 1`;
+  const r = await call("elissa", "mark_prayer_answered", { id: pr.id, how_god_provided: "x" });
+  assert(r.isError);
+});
+
+Deno.test("another church can't see or reach Freeway people", async () => {
+  const s = await call("other", "search_people", { query: "Pete" });
+  assertEquals(s.data.length, 0);
+  const g = await call("other", "get_person", { person: "00000000-0000-0000-0000-000000000001" });
+  assert(g.isError);
+});
+
+Deno.test("quick notes: unfiled list and filing", async () => {
+  const add = await call("roy", "add_note", { text: "Ran into someone at the hardware store" });
+  const list = await call("roy", "list_unfiled_notes");
+  assert(list.data.some((n: { id: string }) => n.id === add.data.saved));
+  const el = await call("elissa", "list_unfiled_notes");
+  assert(!el.data.some((n: { id: string }) => n.id === add.data.saved), "Elissa can't see Roy's notes");
+  const f = await call("roy", "file_note", { note_id: add.data.saved, person: "Pete Practice" });
+  assert(!f.isError, f.text);
+  await sql`delete from quick_notes where id = ${add.data.saved}`;
+});
+
+Deno.test("list_candidates never includes minors", async () => {
+  const r = await call("roy", "list_candidates", { scope: "all" });
+  assert(!r.data.some((p: { name: string }) => p.name.startsWith("Parker") || p.name.startsWith("Penny")));
+  assert(r.data.some((p: { name: string; waiting_on_you: boolean }) => p.name === "Dave Demo" && p.waiting_on_you));
+});

@@ -1,0 +1,497 @@
+// Freeway Care · connector tools (SPEC.md §11). Every tool runs inside a
+// transaction as the calling pastor, so RLS limits what it can see or change.
+// No tool sends a text, approves a draft, or hard-deletes anything.
+import type { TransactionSql } from "npm:postgres@3.4.7";
+
+export class ToolError extends Error {}
+type Args = Record<string, unknown>;
+interface Caller { pastorId: string; churchId: string; name: string }
+export interface Tool {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  annotations?: Record<string, unknown>;
+  run: (tx: TransactionSql, args: Args, caller: Caller) => Promise<unknown>;
+}
+
+// ── helpers ────────────────────────────────────────────────────────────────
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function str(a: Args, k: string, required = true): string | null {
+  const v = a[k];
+  if (v === undefined || v === null || v === "") {
+    if (required) throw new ToolError(`Missing "${k}".`);
+    return null;
+  }
+  if (typeof v !== "string") throw new ToolError(`"${k}" must be text.`);
+  return v.trim();
+}
+function date(a: Args, k: string, required = false): string | null {
+  const v = str(a, k, required);
+  if (v !== null && !DATE.test(v)) throw new ToolError(`"${k}" must be a date like 2026-12-31.`);
+  return v;
+}
+function oneOf<T extends string>(a: Args, k: string, allowed: readonly T[], required = true): T | null {
+  const v = str(a, k, required);
+  if (v !== null && !allowed.includes(v as T)) throw new ToolError(`"${k}" must be one of: ${allowed.join(", ")}.`);
+  return v as T | null;
+}
+function bool(a: Args, k: string): boolean { return a[k] === true; }
+
+const P = { type: "string", description: "Person's name (\"Dave Demo\", \"Dave\") or id" };
+const obj = (props: Record<string, unknown>, required: string[] = []) =>
+  ({ type: "object", properties: props, required, additionalProperties: false });
+
+/** Resolve a name or id to exactly one person. Ambiguity is an error with candidates. */
+async function person(tx: TransactionSql, ref: string | null): Promise<{ id: string; name: string }> {
+  if (!ref) throw new ToolError(`Missing "person".`);
+  const rows = UUID.test(ref)
+    ? await tx`select id, concat_ws(' ', first_name, last_name) as name from people where id = ${ref}`
+    : await tx`
+        select id, concat_ws(' ', first_name, last_name) as name, status from people
+        where status not in ('deceased')
+          and (lower(concat_ws(' ', first_name, last_name)) = lower(${ref})
+            or lower(concat_ws(' ', nickname, last_name)) = lower(${ref})
+            or lower(first_name) = lower(${ref}) or lower(nickname) = lower(${ref})
+            or lower(last_name) = lower(${ref}))
+        order by first_name, last_name limit 10`;
+  if (rows.length === 0) throw new ToolError(`No one found for "${ref}". Try search_people.`);
+  if (rows.length > 1) {
+    throw new ToolError(`"${ref}" matches ${rows.length} people: ${rows.map((r) => `${r.name} (${r.id})`).join("; ")}. Ask the pastor which one, then use the id.`);
+  }
+  return { id: rows[0].id, name: rows[0].name };
+}
+
+// ── read tools ─────────────────────────────────────────────────────────────
+const readTools: Tool[] = [
+  {
+    name: "search_people",
+    description: "Find people by name, job, employer, interest, gift/skill, or group. Returns basics and last contact. Use before writing when unsure who someone is.",
+    inputSchema: obj({ query: { type: "string" } }, ["query"]),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => {
+      const q = `%${str(a, "query")}%`;
+      return await tx`
+        select p.id, concat_ws(' ', p.first_name, p.last_name) as name, p.nickname, p.status,
+               ap.name as assigned_pastor,
+               (select max(occurred_at) from contact_events c where c.person_id = p.id) as last_contact_at,
+               array_remove(array[
+                 case when concat_ws(' ', p.first_name, p.last_name, p.nickname) ilike ${q} then 'name' end,
+                 case when exists (select 1 from work w where w.person_id = p.id and concat_ws(' ', w.job_title, w.employer) ilike ${q}) then 'work' end,
+                 case when exists (select 1 from interests i where i.person_id = p.id and i.interest ilike ${q}) then 'interest' end,
+                 case when exists (select 1 from gifts_skills g where g.person_id = p.id and g.skill ilike ${q}) then 'gift/skill' end,
+                 case when exists (select 1 from group_members gm join groups g on g.id = gm.group_id where gm.person_id = p.id and g.name ilike ${q}) then 'group' end
+               ], null) as matched_on
+        from people p left join pastors ap on ap.id = p.assigned_pastor
+        where concat_ws(' ', p.first_name, p.last_name, p.nickname) ilike ${q}
+           or exists (select 1 from work w where w.person_id = p.id and concat_ws(' ', w.job_title, w.employer) ilike ${q})
+           or exists (select 1 from interests i where i.person_id = p.id and i.interest ilike ${q})
+           or exists (select 1 from gifts_skills g where g.person_id = p.id and g.skill ilike ${q})
+           or exists (select 1 from group_members gm join groups g on g.id = gm.group_id where gm.person_id = p.id and g.name ilike ${q})
+        order by p.first_name, p.last_name limit 25`;
+    },
+  },
+  {
+    name: "get_person",
+    description: "Everything the pastor can see about one person: basics, household, work, Bible, goals, dreams, family, gifts, interests, groups, connections, promises, life events, recent contacts, and care items (prayer, pressure points, private notes, quick notes) they authored or were shared. Care-item reads are audited. Never use care items in drafts or openers.",
+    inputSchema: obj({ person: P, include_care: { type: "boolean", description: "Default true" } }, ["person"]),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => {
+      const p = await person(tx, str(a, "person"));
+      const [basics] = await tx`
+        select p.*, h.name as household, ap.name as assigned_pastor_name, age_years(p.birthdate) as age
+        from people p left join households h on h.id = p.household_id left join pastors ap on ap.id = p.assigned_pastor
+        where p.id = ${p.id}`;
+      const care = a.include_care !== false;
+      const out: Record<string, unknown> = {
+        basics,
+        household: await tx`select id, concat_ws(' ', first_name, last_name) as name, age_years(birthdate) as age
+                            from people where household_id = ${basics.household_id} and id <> ${p.id}`,
+        work: await tx`select job_title, employer, since, how_its_going, current from work where person_id = ${p.id} order by current desc, since desc nulls last`,
+        bible: await tx`select book_or_plan, started_on, last_mentioned, finished_on from bible_reading where person_id = ${p.id} order by started_on desc nulls last`,
+        goals: await tx`select goal, target_timeframe, status from life_goals where person_id = ${p.id}`,
+        dreams: await tx`select dream from dreams where person_id = ${p.id}`,
+        family: await tx`select name, relation, birthdate, anniversary, deceased_on from relationships where person_id = ${p.id}`,
+        gifts_skills: await tx`select skill, kind from gifts_skills where person_id = ${p.id}`,
+        interests: (await tx`select interest from interests where person_id = ${p.id}`).map((r) => r.interest),
+        groups: await tx`select g.name, g.kind, gm.joined_on from group_members gm join groups g on g.id = gm.group_id where gm.person_id = ${p.id}`,
+        connections: await tx`
+          select c.kind, c.since, concat_ws(' ', o.first_name, o.last_name) as with
+          from connections c join people o on o.id = case when c.person_a = ${p.id} then c.person_b else c.person_a end
+          where ${p.id} in (c.person_a, c.person_b)`,
+        promises: await tx`select id, promise, due_on, status, done_on from promises where person_id = ${p.id} order by status, due_on nulls last`,
+        life_events: await tx`select id, event_type, event_date, note, acknowledged from life_events where person_id = ${p.id} order by event_date desc nulls last`,
+        recent_contacts: await tx`
+          select c.occurred_at, c.channel, c.direction, pa.name as pastor
+          from contact_events c join pastors pa on pa.id = c.pastor_id
+          where c.person_id = ${p.id} order by c.occurred_at desc limit 15`,
+      };
+      if (care) {
+        out.care = {
+          prayer: await tx`select id, request, outcome, asked_on, check_back_on, cadence, status, answered_on, how_god_provided, testimony_ok from read_prayer_requests(${p.id}::uuid, null)`,
+          pressure_points: await tx`select id, description, since, resolved_on from read_pressure_points(${p.id}::uuid, null)`,
+          private_notes: await tx`select id, body, created_at from read_private_notes(${p.id}::uuid, null)`,
+          quick_notes: await tx`select id, body, created_at, filed_at from read_quick_notes(${p.id}::uuid, null, false)`,
+          _rule: "Care items are for the pastor's eyes. Never put them in a draft, opener, or anything sent.",
+        };
+      }
+      return out;
+    },
+  },
+  {
+    name: "list_candidates",
+    description: "People and their conversation status: last outbound/inbound, days since a real two-way conversation, waiting on a reply, open promises, birthdays in the next 14 days. Defaults to the pastor's own people. (Full rhythm engine and daily picks come in a later build step.)",
+    inputSchema: obj({ scope: { type: "string", enum: ["mine", "all"] }, limit: { type: "integer" } }),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a, c) => {
+      const mine = (a.scope ?? "mine") === "mine";
+      const limit = Math.min(Number(a.limit ?? 40), 200);
+      return await tx`
+        with s as (
+          select p.id, concat_ws(' ', p.first_name, p.last_name) as name, p.status, p.do_not_text, p.needs_care,
+                 max(c.occurred_at) filter (where c.direction = 'out') as last_out,
+                 max(c.occurred_at) filter (where c.direction = 'in') as last_in,
+                 p.birthdate
+          from people p left join contact_events c on c.person_id = p.id
+          where not p.exclude_from_care and p.status not in ('moved','left','deceased')
+            and (not ${mine} or p.assigned_pastor = ${c.pastorId})
+            and (p.birthdate is null or age_years(p.birthdate) >= 18)
+          group by p.id
+        )
+        select s.id, s.name, s.status, s.needs_care, s.do_not_text, s.last_out, s.last_in,
+               (s.last_in is not null and (s.last_out is null or s.last_in > s.last_out)) as waiting_on_you,
+               case when s.last_in is not null and s.last_out is not null
+                    then (current_date - least(s.last_in, s.last_out)::date) end as days_since_conversation,
+               (select count(*) from promises pr where pr.person_id = s.id and pr.status = 'open')::int as open_promises,
+               coalesce(next_occurrence(s.birthdate) - current_date <= 14, false) as birthday_soon
+        from s
+        order by s.needs_care desc, waiting_on_you desc, days_since_conversation desc nulls first
+        limit ${limit}`;
+    },
+  },
+  {
+    name: "list_promises",
+    description: "The pastor's promises (\"I'll send him…\"). Status open (default), done, dropped, or overdue.",
+    inputSchema: obj({ status: { type: "string", enum: ["open", "done", "dropped", "overdue"] }, mine_only: { type: "boolean" } }),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a, c) => {
+      const s = (a.status as string) ?? "open";
+      const mineOnly = a.mine_only !== false;
+      return await tx`
+        select pr.id, concat_ws(' ', p.first_name, p.last_name) as person, pr.promise, pr.due_on, pr.status, pa.name as by
+        from promises pr join people p on p.id = pr.person_id left join pastors pa on pa.id = pr.author_pastor
+        where (not ${mineOnly} or pr.author_pastor = ${c.pastorId})
+          and case ${s} when 'overdue' then pr.status = 'open' and pr.due_on < current_date else pr.status = ${s} end
+        order by pr.due_on nulls last limit 100`;
+    },
+  },
+  {
+    name: "list_prayer",
+    description: "Prayer requests the pastor can see: open, due (check-back today or earlier), answered, or all. Audited read. Never quote these in drafts.",
+    inputSchema: obj({ status: { type: "string", enum: ["open", "due", "answered", "all"] } }),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => {
+      const s = (a.status as string) ?? "open";
+      return await tx`
+        select r.id, concat_ws(' ', p.first_name, p.last_name) as person, r.request, r.outcome, r.check_back_on,
+               r.cadence, r.status, r.answered_on, r.how_god_provided, r.testimony_ok
+        from read_prayer_requests(null, null) r join people p on p.id = r.person_id
+        where case ${s} when 'all' then true
+                        when 'due' then r.status in ('open','ongoing') and r.check_back_on <= current_date
+                        when 'open' then r.status in ('open','ongoing')
+                        else r.status = 'answered' end
+        order by r.check_back_on nulls last`;
+    },
+  },
+  {
+    name: "list_unfiled_notes",
+    description: "The pastor's quick notes not yet filed into structured fields. Use add_prayer_request, add_promise, add_profile_item, etc. to file them, then file_note to mark done.",
+    inputSchema: obj({}),
+    annotations: { readOnlyHint: true },
+    run: async (tx, _a, c) => await tx`
+      select n.id, n.body, n.created_at, n.person_id, concat_ws(' ', p.first_name, p.last_name) as person
+      from read_quick_notes(null, null, true) n left join people p on p.id = n.person_id
+      where n.author_pastor = ${c.pastorId}
+      order by n.created_at`,
+  },
+];
+
+// ── write tools ────────────────────────────────────────────────────────────
+const writeTools: Tool[] = [
+  {
+    name: "log_contact",
+    description: "Record a conversation or attempt (metadata only, never what was said). direction 'out' = pastor reached out, 'in' = they reached the pastor.",
+    inputSchema: obj({
+      person: P,
+      channel: { type: "string", enum: ["sms", "call", "in_person", "video", "email", "card"] },
+      direction: { type: "string", enum: ["out", "in"] },
+      when: { type: "string", description: "ISO timestamp; default now" },
+    }, ["person", "channel", "direction"]),
+    run: async (tx, a) => {
+      const p = await person(tx, str(a, "person"));
+      const when = str(a, "when", false);
+      if (when && isNaN(Date.parse(when))) throw new ToolError(`"when" must be an ISO timestamp.`);
+      const [r] = await tx`
+        insert into contact_events (person_id, pastor_id, channel, direction, occurred_at, source)
+        values (${p.id}, auth.uid(), ${oneOf(a, "channel", ["sms", "call", "in_person", "video", "email", "card"])},
+                ${oneOf(a, "direction", ["out", "in"])}, coalesce(${when}::timestamptz, now()), 'claude')
+        returning id, occurred_at`;
+      return { logged: r, person: p.name };
+    },
+  },
+  {
+    name: "add_note",
+    description: "Save a quick note about a person (what the pastor told you after a conversation). Private to the pastor until filed or shared. Leave person empty if you can't tell who it's about.",
+    inputSchema: obj({ person: { ...P, description: "Optional" }, text: { type: "string" } }, ["text"]),
+    run: async (tx, a) => {
+      const ref = str(a, "person", false);
+      const p = ref ? await person(tx, ref) : null;
+      const [r] = await tx`
+        insert into quick_notes (person_id, author_pastor, body, source)
+        values (${p?.id ?? null}, auth.uid(), ${str(a, "text")}, 'claude') returning id`;
+      return { saved: r.id, person: p?.name ?? null };
+    },
+  },
+  {
+    name: "file_note",
+    description: "Mark a quick note as filed after you've turned it into structured items (prayer, promise, profile, life event...). Optionally attach it to a person.",
+    inputSchema: obj({ note_id: { type: "string" }, person: { ...P, description: "Optional, if the note wasn't matched yet" } }, ["note_id"]),
+    run: async (tx, a) => {
+      const ref = str(a, "person", false);
+      const p = ref ? await person(tx, ref) : null;
+      const r = await tx`
+        update quick_notes set filed_at = now(), person_id = coalesce(${p?.id ?? null}::uuid, person_id)
+        where id = ${str(a, "note_id")} and author_pastor = auth.uid() returning id`;
+      if (!r.length) throw new ToolError("Note not found (or not yours).");
+      return { filed: r[0].id };
+    },
+  },
+  {
+    name: "update_person",
+    description: "Change basics on one person: path_stage, next_step, closeness, rhythm_days, preferred_channel, nickname, do_not_text. Changing status or needs_care needs confirmed=true after the pastor says yes. Assignment changes are admin-only in the app.",
+    inputSchema: obj({
+      person: P,
+      path_stage: { type: "string", enum: ["guest", "connect", "cultivate", "contribute", "lead"] },
+      next_step: { type: "string" },
+      closeness: { type: "string", enum: ["close", "regular", "newer"] },
+      rhythm_days: { type: "integer" },
+      preferred_channel: { type: "string", enum: ["text", "call", "in_person", "email"] },
+      nickname: { type: "string" },
+      do_not_text: { type: "boolean" },
+      status: { type: "string", enum: ["guest", "regular", "member", "edges", "moved", "left", "deceased"] },
+      needs_care: { type: "boolean" },
+      needs_care_note: { type: "string" },
+      confirmed: { type: "boolean", description: "Required for status or needs_care changes" },
+    }, ["person"]),
+    run: async (tx, a) => {
+      const p = await person(tx, str(a, "person"));
+      if ((a.status !== undefined || a.needs_care !== undefined) && !bool(a, "confirmed")) {
+        throw new ToolError("Status and needs_care changes need the pastor's yes. Ask, then call again with confirmed=true.");
+      }
+      const set: Record<string, unknown> = {};
+      for (const k of ["path_stage", "next_step", "closeness", "preferred_channel", "nickname", "status", "needs_care_note"]) {
+        if (a[k] !== undefined) set[k] = a[k];
+      }
+      if (a.rhythm_days !== undefined) set.rhythm_days = Number(a.rhythm_days);
+      if (a.do_not_text !== undefined) set.do_not_text = bool(a, "do_not_text");
+      if (a.needs_care !== undefined) {
+        set.needs_care = bool(a, "needs_care");
+        set.needs_care_since = bool(a, "needs_care") ? new Date() : null;
+      }
+      if (!Object.keys(set).length) throw new ToolError("Nothing to change.");
+      const r = await tx`update people set ${tx(set)} where id = ${p.id} returning id`;
+      if (!r.length) throw new ToolError("Not allowed to change this person.");
+      return { updated: p.name, fields: Object.keys(set) };
+    },
+  },
+  {
+    name: "add_profile_item",
+    description: "Add a fact to someone's profile. kind: work (job_title, employer, how_its_going), bible (book_or_plan), goal (goal, target_timeframe), dream (dream), family (name, relation, birthdate, anniversary, deceased_on), gift (skill, gift_kind), interest (interest). Needs notes consent except family dates.",
+    inputSchema: obj({
+      person: P,
+      kind: { type: "string", enum: ["work", "bible", "goal", "dream", "family", "gift", "interest"] },
+      job_title: { type: "string" }, employer: { type: "string" }, how_its_going: { type: "string" },
+      book_or_plan: { type: "string" }, goal: { type: "string" }, target_timeframe: { type: "string" },
+      dream: { type: "string" }, name: { type: "string" }, relation: { type: "string" },
+      birthdate: { type: "string" }, anniversary: { type: "string" }, deceased_on: { type: "string" },
+      skill: { type: "string" }, gift_kind: { type: "string", enum: ["trade", "professional", "spiritual_gift", "hobby", "language"] },
+      interest: { type: "string" },
+    }, ["person", "kind"]),
+    run: async (tx, a) => {
+      const p = await person(tx, str(a, "person"));
+      const kind = oneOf(a, "kind", ["work", "bible", "goal", "dream", "family", "gift", "interest"]);
+      const [ok] = await tx`select notes_consent from people where id = ${p.id}`;
+      if (kind !== "family" && !ok.notes_consent) {
+        throw new ToolError(`${p.name} hasn't given notes consent, so only basics, family dates and promises are kept. The pastor can ask: "I keep a few notes so I can pray for you and remember what matters to you. Is that okay?"`);
+      }
+      switch (kind) {
+        case "work":
+          await tx`update work set current = false where person_id = ${p.id} and current`;
+          await tx`insert into work (person_id, job_title, employer, how_its_going, since)
+                   values (${p.id}, ${str(a, "job_title", false)}, ${str(a, "employer", false)}, ${str(a, "how_its_going", false)}, current_date)`;
+          break;
+        case "bible":
+          await tx`insert into bible_reading (person_id, book_or_plan, started_on, last_mentioned)
+                   values (${p.id}, ${str(a, "book_or_plan")}, current_date, current_date)`;
+          break;
+        case "goal":
+          await tx`insert into life_goals (person_id, goal, target_timeframe) values (${p.id}, ${str(a, "goal")}, ${str(a, "target_timeframe", false)})`;
+          break;
+        case "dream":
+          await tx`insert into dreams (person_id, dream) values (${p.id}, ${str(a, "dream")})`;
+          break;
+        case "family":
+          await tx`insert into relationships (person_id, name, relation, birthdate, anniversary, deceased_on)
+                   values (${p.id}, ${str(a, "name", false)}, ${str(a, "relation")}, ${date(a, "birthdate")}, ${date(a, "anniversary")}, ${date(a, "deceased_on")})`;
+          break;
+        case "gift":
+          await tx`insert into gifts_skills (person_id, skill, kind) values (${p.id}, ${str(a, "skill")}, ${oneOf(a, "gift_kind", ["trade", "professional", "spiritual_gift", "hobby", "language"], false)})`;
+          break;
+        case "interest":
+          await tx`insert into interests (person_id, interest) values (${p.id}, ${str(a, "interest")})`;
+          break;
+      }
+      return { added: kind, person: p.name };
+    },
+  },
+  {
+    name: "add_prayer_request",
+    description: "Add a prayer request (private to this pastor unless shared). Ask what 'answered' would look like (outcome) and when to check back.",
+    inputSchema: obj({
+      person: P, request: { type: "string" }, outcome: { type: "string" },
+      check_back_on: { type: "string", description: "YYYY-MM-DD" },
+      cadence: { type: "string", enum: ["once", "weekly", "monthly"] },
+    }, ["person", "request"]),
+    run: async (tx, a) => {
+      const p = await person(tx, str(a, "person"));
+      const [r] = await tx`
+        insert into prayer_requests (person_id, author_pastor, request, outcome, check_back_on, cadence)
+        values (${p.id}, auth.uid(), ${str(a, "request")}, ${str(a, "outcome", false)}, ${date(a, "check_back_on")},
+                ${oneOf(a, "cadence", ["once", "weekly", "monthly"], false) ?? "once"})
+        returning id`;
+      return { added: r.id, person: p.name };
+    },
+  },
+  {
+    name: "update_prayer_request",
+    description: "Change a prayer request's check-back date, cadence, outcome, or status (open/ongoing/closed). Use mark_prayer_answered for answered prayers.",
+    inputSchema: obj({
+      id: { type: "string" }, check_back_on: { type: "string" }, outcome: { type: "string" },
+      cadence: { type: "string", enum: ["once", "weekly", "monthly"] },
+      status: { type: "string", enum: ["open", "ongoing", "closed"] },
+    }, ["id"]),
+    run: async (tx, a) => {
+      const set: Record<string, unknown> = {};
+      if (a.check_back_on !== undefined) set.check_back_on = date(a, "check_back_on");
+      if (a.outcome !== undefined) set.outcome = str(a, "outcome");
+      if (a.cadence !== undefined) set.cadence = oneOf(a, "cadence", ["once", "weekly", "monthly"]);
+      if (a.status !== undefined) set.status = oneOf(a, "status", ["open", "ongoing", "closed"]);
+      if (!Object.keys(set).length) throw new ToolError("Nothing to change.");
+      const r = await tx`update prayer_requests set ${tx(set)} where id = ${str(a, "id")} returning id`;
+      if (!r.length) throw new ToolError("Prayer request not found (or not yours to change).");
+      return { updated: r[0].id };
+    },
+  },
+  {
+    name: "mark_prayer_answered",
+    description: "Mark a prayer request answered. Ask the pastor how God provided, and whether the person is OK sharing it as a testimony.",
+    inputSchema: obj({ id: { type: "string" }, how_god_provided: { type: "string" }, testimony_ok: { type: "boolean" } }, ["id"]),
+    run: async (tx, a) => {
+      const r = await tx`
+        update prayer_requests set status = 'answered', answered_on = current_date,
+               how_god_provided = ${str(a, "how_god_provided", false)}, testimony_ok = ${bool(a, "testimony_ok")}
+        where id = ${str(a, "id")} returning id`;
+      if (!r.length) throw new ToolError("Prayer request not found (or not yours).");
+      return { answered: r[0].id };
+    },
+  },
+  {
+    name: "add_pressure_point",
+    description: "Record something weighing on a person (private to this pastor unless shared).",
+    inputSchema: obj({ person: P, description: { type: "string" }, since: { type: "string" } }, ["person", "description"]),
+    run: async (tx, a) => {
+      const p = await person(tx, str(a, "person"));
+      const [r] = await tx`insert into pressure_points (person_id, author_pastor, description, since)
+                           values (${p.id}, auth.uid(), ${str(a, "description")}, ${date(a, "since")}) returning id`;
+      return { added: r.id, person: p.name };
+    },
+  },
+  {
+    name: "resolve_pressure_point",
+    description: "Mark a pressure point resolved.",
+    inputSchema: obj({ id: { type: "string" } }, ["id"]),
+    run: async (tx, a) => {
+      const r = await tx`update pressure_points set resolved_on = current_date where id = ${str(a, "id")} returning id`;
+      if (!r.length) throw new ToolError("Not found (or not yours).");
+      return { resolved: r[0].id };
+    },
+  },
+  {
+    name: "add_promise",
+    description: "Record something the pastor said they'd do (\"I'll send him the retreat link Friday\").",
+    inputSchema: obj({ person: P, promise: { type: "string" }, due_on: { type: "string" } }, ["person", "promise"]),
+    run: async (tx, a) => {
+      const p = await person(tx, str(a, "person"));
+      const [r] = await tx`insert into promises (person_id, promise, due_on)
+                           values (${p.id}, ${str(a, "promise")}, ${date(a, "due_on")}) returning id`;
+      return { added: r.id, person: p.name };
+    },
+  },
+  {
+    name: "complete_promise",
+    description: "Mark a promise done.",
+    inputSchema: obj({ id: { type: "string" } }, ["id"]),
+    run: async (tx, a) => {
+      const r = await tx`update promises set status = 'done', done_on = current_date where id = ${str(a, "id")} returning id`;
+      if (!r.length) throw new ToolError("Promise not found.");
+      return { done: r[0].id };
+    },
+  },
+  {
+    name: "add_life_event",
+    description: "Record a life event (baby, hospital, new job, death in family, ...).",
+    inputSchema: obj({
+      person: P,
+      event_type: { type: "string", enum: ["baby", "engagement", "wedding", "hospital", "surgery", "death_in_family", "move", "new_job", "job_loss", "graduation", "retirement", "baptism", "salvation", "first_visit", "joined_group", "started_serving", "other"] },
+      event_date: { type: "string" }, note: { type: "string" },
+    }, ["person", "event_type"]),
+    run: async (tx, a) => {
+      const p = await person(tx, str(a, "person"));
+      const [r] = await tx`insert into life_events (person_id, event_type, event_date, note, source)
+                           values (${p.id}, ${str(a, "event_type")}, ${date(a, "event_date")}, ${str(a, "note", false)}, 'pastor')
+                           returning id`;
+      return { added: r.id, person: p.name };
+    },
+  },
+  {
+    name: "add_connection",
+    description: "Record that two people know each other (friends, coworkers, invited_by, ...).",
+    inputSchema: obj({
+      person: P, other: P,
+      kind: { type: "string", enum: ["invited_by", "friends", "small_group", "serves_with", "coworkers", "neighbors", "introduced_by_pastor"] },
+      since: { type: "string" },
+    }, ["person", "other", "kind"]),
+    run: async (tx, a) => {
+      const p = await person(tx, str(a, "person"));
+      const o = await person(tx, str(a, "other"));
+      await tx`insert into connections (person_a, person_b, kind, since)
+               values (${p.id}, ${o.id}, ${str(a, "kind")}, ${date(a, "since")}) on conflict do nothing`;
+      return { connected: [p.name, o.name], kind: a.kind };
+    },
+  },
+  {
+    name: "snooze_person",
+    description: "Pause suggestions for a person until a date (\"on vacation\", \"asked for space\").",
+    inputSchema: obj({ person: P, until: { type: "string" }, reason: { type: "string" } }, ["person", "until"]),
+    run: async (tx, a) => {
+      const p = await person(tx, str(a, "person"));
+      await tx`insert into snoozes (person_id, pastor_id, until, reason)
+               values (${p.id}, auth.uid(), ${date(a, "until", true)}, ${str(a, "reason", false)})
+               on conflict (person_id, pastor_id) do update set until = excluded.until, reason = excluded.reason`;
+      return { snoozed: p.name, until: a.until };
+    },
+  },
+];
+
+export const tools: Tool[] = [...readTools, ...writeTools];
