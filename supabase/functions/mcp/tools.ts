@@ -501,13 +501,17 @@ const writeTools: Tool[] = [
 const pcoTools: Tool[] = [
   {
     name: "pco_sync",
-    description: "Admin only. Pull people, households, phones, emails and birthdays from Planning Center now. Pastor-edited fields are never overwritten; differences become conflicts to review. Runs nightly too.",
+    description: "Admin only. Pull people, households, phones, emails and birthdays from Planning Center. Works in chunks of about 45 seconds: if the result says done=false, call pco_sync again (keep calling until done=true); it resumes where it stopped. Pastor-edited fields are never overwritten; differences become conflicts to review. People PCO marks inactive are not imported.",
     inputSchema: obj({}),
     runSystem: async (sql, _a, c, deps) => {
       const creds = deps.pcoCreds ?? { appId: Deno.env.get("PCO_APP_ID") ?? "", secret: Deno.env.get("PCO_SECRET") ?? "" };
       if (!creds.appId || !creds.secret) throw new ToolError("PCO isn't connected yet: PCO_APP_ID and PCO_SECRET are missing from Supabase secrets.");
       const r = await syncPco(sql, c.churchId, creds, deps.pcoFetch);
-      return { ...r, note: r.conflicts ? "Some fields differ between PCO and what a pastor entered. Use list_pco_conflicts." : undefined };
+      const note = r.busy ? "Another sync is working right now. Wait a minute, then call pco_sync again."
+        : !r.done ? `Not finished: ${r.pages} PCO pages done so far. Call pco_sync again to continue.`
+        : r.conflicts ? "Done. Some fields differ between PCO and what a pastor entered (often a shared family phone). Use list_pco_conflicts."
+        : "Done.";
+      return { ...r, note };
     },
   },
   {
@@ -516,7 +520,12 @@ const pcoTools: Tool[] = [
     inputSchema: obj({}),
     annotations: { readOnlyHint: true },
     run: async (tx) => ({
-      last_runs: await tx`select started_at, ok, seen, created, updated, skipped, conflicts, error from pco_sync_runs order by started_at desc limit 5`,
+      last_runs: await tx`
+        select started_at, finished_at, pages, seen, created, updated, skipped, conflicts, error,
+               case when finished_at is not null then (case when ok then 'finished' else 'failed' end)
+                    when lease_until > now() then 'working now'
+                    else 'paused: call pco_sync to continue' end as state
+        from pco_sync_runs order by started_at desc limit 5`,
       open_conflicts: (await tx`select count(*)::int as n from pco_conflicts where resolved_at is null`)[0].n,
     }),
   },

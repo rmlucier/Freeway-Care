@@ -33,6 +33,7 @@ const fake: FetchFn = (url) => {
 async function person(pcoId: string) { return (await sql`select * from people where pco_id = ${pcoId}`)[0]; }
 
 Deno.test.beforeEach(async () => {
+  await sql`update pco_sync_runs set finished_at = now(), lease_until = null where finished_at is null`;
   await sql`delete from pco_conflicts`; await sql`delete from pco_import_allowlist`;
   await sql`delete from people where pco_id like 'T%'`; await sql`delete from households where pco_household_id like 'TH%'`;
   pco = [
@@ -140,6 +141,36 @@ Deno.test("a failed PCO call is recorded and nothing half-applies", async () => 
   const [run] = await sql`select ok, error from pco_sync_runs order by started_at desc limit 1`;
   assertEquals(run.ok, false);
   assert(String(run.error).includes("401"));
+});
+
+Deno.test("sync works in chunks: stops after the page budget, resumes where it stopped, counts carry over", async () => {
+  await sql`update pco_sync_runs set finished_at = now() where finished_at is null`;
+  const a = await syncPco(sql, CH, creds, fake, { maxPages: 1 });   // fake serves 2 per page
+  assertEquals([a.done, a.pages, a.seen, a.created], [false, 1, 2, 2]);
+  const [open] = await sql`select finished_at, next_url, lease_until from pco_sync_runs where id = ${a.run_id}`;
+  assertEquals(open.finished_at, null);
+  assert(open.next_url, "position saved");
+  assertEquals(open.lease_until, null, "lease released between chunks");
+  const b = await syncPco(sql, CH, creds, fake, { maxPages: 1 });
+  assertEquals([b.run_id, b.done, b.pages, b.seen, b.created], [a.run_id, true, 2, 3, 3]);
+  const [done] = await sql`select ok, finished_at from pco_sync_runs where id = ${a.run_id}`;
+  assert(done.ok && done.finished_at);
+});
+
+Deno.test("a sync already working holds the lease; a second call doesn't double-process", async () => {
+  await sql`update pco_sync_runs set finished_at = now() where finished_at is null`;
+  const a = await syncPco(sql, CH, creds, fake, { maxPages: 1 });
+  await sql`update pco_sync_runs set lease_until = now() + interval '1 minute' where id = ${a.run_id}`;
+  const b = await syncPco(sql, CH, creds, fake);
+  assertEquals([b.busy, b.run_id, b.created], [true, a.run_id, 0]);
+  await sql`update pco_sync_runs set finished_at = now(), lease_until = null where id = ${a.run_id}`;
+});
+
+Deno.test("people PCO already marks inactive are not imported", async () => {
+  pco[2].status = "inactive";
+  const r = await syncPco(sql, CH, creds, fake);
+  assertEquals([r.created, r.skipped], [2, 1]);
+  assertEquals(await person("T3"), undefined);
 });
 
 Deno.test("connector: pco_sync is admin-only", async () => {
