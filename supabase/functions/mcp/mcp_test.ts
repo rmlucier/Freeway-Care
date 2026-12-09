@@ -245,3 +245,16 @@ Deno.test("Wednesday summary: data, save, combined is admin-only", async () => {
   assertEquals(rows.map((r) => r.body_md), ["# church", "# week v2"]);
   await sql`delete from weekly_summaries`; await sql`delete from prayer_requests where request = 'new job'`;
 });
+
+Deno.test("rest: day off and time off are the pastor's own", async () => {
+  await sql`delete from pastor_rest`;
+  const d = await call("roy", "set_day_off", { day: "friday" });
+  assert(!d.isError, d.text);
+  const v = await call("roy", "add_time_off", { starts_on: "2030-07-01", ends_on: "2030-07-10", note: "vacation" });
+  assert(!v.isError, v.text);
+  const l = await call("roy", "list_time_off");
+  assertEquals(l.data.rest.length, 2);
+  assertEquals((await call("elissa", "list_time_off")).data.rest.length, 0);
+  assert((await call("roy", "add_time_off", { starts_on: "2030-07-10", ends_on: "2030-07-01" })).isError);
+  await sql`delete from pastor_rest`;
+});

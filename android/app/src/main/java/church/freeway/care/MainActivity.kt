@@ -25,7 +25,11 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun handle(intent: Intent?) {
-        if (intent?.getStringExtra(EXTRA_OPEN) == "note") church.freeway.care.ui.LaunchRequest.openNote.value = true
+        when (val open = intent?.getStringExtra(EXTRA_OPEN)) {
+            null -> {}
+            "note" -> church.freeway.care.ui.LaunchRequest.openNote.value = true
+            else -> church.freeway.care.ui.LaunchRequest.route.value = open   // today | checkin | person:<id>
+        }
         // Shared from Messages: only "a conversation happened". The shared text is never read.
         if (intent?.action == Intent.ACTION_SEND) church.freeway.care.ui.LaunchRequest.share.value = true
     }

@@ -1,0 +1,54 @@
+# Mac 2 setup (backups, health check, scheduled Claude tasks)
+
+Mac 2 is the church Mac mini in the server rack (SPEC §3). It runs two scripts on a timer and
+hosts the Claude desktop app's scheduled tasks. It never holds the backup private key.
+
+## 1. One-time machine setup
+- Energy: "Start up automatically after a power failure" on; never sleep. UPS + Ethernet.
+- User `freeway-server`, auto-login, screen locks immediately. Tailscale + Screen Sharing + SSH.
+- Homebrew, then: `brew install postgresql@17 age git`
+- `git clone https://github.com/rmlucier/Freeway-Care.git ~/freeway-care` (pull to update scripts).
+
+## 2. Backup key (do this on Roy's laptop, not Mac 2)
+- `age-keygen -o freeway-backup-key.txt` → prints the **public** key (`age1…`).
+- Print the key file, put it in the church safe, put a copy on a USB stick in the safe, then delete the file.
+- Only the public key goes on Mac 2. Without the private key nobody (including Mac 2) can read a backup.
+
+## 3. Config on Mac 2: `~/.freeway/backup.env` (chmod 600, never committed)
+```
+SUPABASE_DB_URL=<Session pooler URI from Supabase → Connect, with the DB password filled in>
+AGE_RECIPIENT=age1…
+PG_DUMP=/opt/homebrew/opt/postgresql@17/bin/pg_dump
+SUPABASE_URL=https://advzcmzrkqqxwlgluiws.supabase.co
+SUPABASE_PUBLISHABLE_KEY=sb_publishable_…
+```
+Copy the exact pooler URL from Supabase → Connect → Session pooler. Roy pastes the password.
+
+## 4. Timers
+```
+cp ~/freeway-care/ops/launchd/*.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/church.freeway.backup.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/church.freeway.healthcheck.plist
+~/freeway-care/ops/backup.sh && ~/freeway-care/ops/healthcheck.sh   # first run by hand
+```
+- 2:30 nightly backup → `~/Backups/freeway-care/nightly` (90 days) + first of each month in `monthly/` (1 year).
+- 7:00 health check → `~/Backups/freeway-care/status/health.txt` + a Mac notification on problems.
+
+## 5. Monthly restore test (mandatory: this is the only backup)
+Bring the USB key from the safe, then on Mac 2 with local Supabase running (`npx supabase db start` in ~/freeway-care):
+```
+AGE_IDENTITY=/Volumes/KEY/freeway-backup-key.txt ~/freeway-care/ops/restore-test.sh
+```
+Eject the USB and return it to the safe. The health check flags a restore test older than 35 days.
+
+## 6. Scheduled Claude tasks (Claude desktop app on Mac 2, "Require this computer")
+Connectors: Freeway Care (a token for each pastor's task) and Block Scheduling. Folder: `Backups/` only.
+
+**6:00 daily picks (one task per pastor)**
+> Use Freeway Care. Call get_voice_profile, then get_today. For each person in today's picks, write one opener in my voice (check_draft until it passes) and save them with set_daily_picks. Then list_unfiled_notes and propose how to file each one, but don't save anything. Put today's 3 names on my Block Scheduling board.
+
+**7:15 backup check**
+> Read Backups/freeway-care/status/health.txt. If it doesn't start with OK, tell me exactly what it says and what to do. If it's OK, say nothing.
+
+**Wednesday 6:00 summary (one task per pastor; Roy's also writes the church one)**
+> Use Freeway Care. Call get_summary_data and write my Wednesday summary in plain words, short sections, names only for people past their rhythm. Flag answered prayers that are OK to share. Save it with save_summary. (Roy only:) Then call get_summary_data with scope church and save a combined summary with combined=true. No prayer details, pressure points or private notes in the combined one.
