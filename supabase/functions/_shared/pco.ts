@@ -212,3 +212,49 @@ export async function syncPco(sql: Sql, churchId: string, creds: PcoCreds, fetch
     throw e;
   }
 }
+
+// ── Check-Ins (kids) → attendance ──────────────────────────────────────────
+// Only kids check in at Freeway. A kid's check-in also counts for the adults in their household,
+// so parents show as present without anyone marking them.
+const CHECKINS = "https://api.planningcenteronline.com/check_ins/v2/check_ins?per_page=100&order=created_at";
+
+export interface CheckInResult { checkins: number; kids_marked: number; adults_marked: number; unknown_people: number; done: boolean }
+
+export async function syncCheckIns(sql: Sql, churchId: string, creds: PcoCreds, fetchFn: FetchFn = fetch, opts: { budgetMs?: number; sinceDays?: number } = {}): Promise<CheckInResult> {
+  const t0 = Date.now();
+  const budgetMs = opts.budgetMs ?? 30_000;
+  const [ch] = await sql`select timezone, pco_checkins_synced_to from churches where id = ${churchId}`;
+  const since: Date = ch.pco_checkins_synced_to ?? new Date(Date.now() - (opts.sinceDays ?? 84) * 86_400_000);
+  let url: string | null = `${CHECKINS}&where[created_at][gt]=${encodeURIComponent(since.toISOString())}`;
+  const r: CheckInResult = { checkins: 0, kids_marked: 0, adults_marked: 0, unknown_people: 0, done: false };
+  let newest = since;
+  while (url && Date.now() - t0 < budgetMs) {
+    const page = await fetchPcoPage(url, creds, fetchFn);
+    for (const ci of page.people) {     // fetchPcoPage returns `data` as people; here they are check-ins
+      r.checkins++;
+      const pcoPerson = rel(ci, "person")[0]?.id;
+      const at = new Date(String(ci.attributes.created_at));
+      if (at > newest) newest = at;
+      if (!pcoPerson) continue;
+      const [kid] = await sql`select id, household_id from people where church_id = ${churchId} and pco_id = ${pcoPerson}`;
+      if (!kid) { r.unknown_people++; continue; }
+      const day = sql`(${at.toISOString()}::timestamptz at time zone ${ch.timezone})::date`;
+      const k = await sql`insert into attendance (person_id, service_date, source) values (${kid.id}, ${day}, 'pco_checkin')
+                          on conflict do nothing returning 1`;
+      r.kids_marked += k.length;
+      if (kid.household_id) {
+        const a = await sql`
+          insert into attendance (person_id, service_date, source)
+          select p.id, ${day}, 'kid_checkin' from people p
+          where p.household_id = ${kid.household_id} and p.id <> ${kid.id}
+            and (p.birthdate is null or age_years(p.birthdate) >= 18)
+          on conflict do nothing returning 1`;
+        r.adults_marked += a.length;
+      }
+    }
+    url = page.next;
+    await sql`update churches set pco_checkins_synced_to = ${newest} where id = ${churchId}`;
+  }
+  r.done = !url;
+  return r;
+}

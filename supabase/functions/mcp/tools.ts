@@ -2,7 +2,7 @@
 // transaction as the calling pastor, so RLS limits what it can see or change.
 // No tool sends a text, approves a draft, or hard-deletes anything.
 import type { Sql, TransactionSql } from "npm:postgres@3.4.7";
-import { syncPco, type FetchFn, type PcoCreds } from "../_shared/pco.ts";
+import { syncCheckIns, syncPco, type FetchFn, type PcoCreds } from "../_shared/pco.ts";
 
 export class ToolError extends Error {}
 type Args = Record<string, unknown>;
@@ -507,11 +507,17 @@ const pcoTools: Tool[] = [
       const creds = deps.pcoCreds ?? { appId: Deno.env.get("PCO_APP_ID") ?? "", secret: Deno.env.get("PCO_SECRET") ?? "" };
       if (!creds.appId || !creds.secret) throw new ToolError("PCO isn't connected yet: PCO_APP_ID and PCO_SECRET are missing from Supabase secrets.");
       const r = await syncPco(sql, c.churchId, creds, deps.pcoFetch);
+      // People done → pull recent kids' check-ins into attendance. A failure here doesn't undo the people sync.
+      let checkins: unknown = undefined;
+      if (r.done && !r.busy) {
+        try { checkins = await syncCheckIns(sql, c.churchId, creds, deps.pcoFetch); }
+        catch (e) { checkins = { error: `Check-ins not synced: ${(e as Error).message}. People sync is fine.` }; }
+      }
       const note = r.busy ? "Another sync is working right now. Wait a minute, then call pco_sync again."
         : !r.done ? `Not finished: ${r.pages} PCO pages done so far. Call pco_sync again to continue.`
         : r.conflicts ? "Done. Some fields differ between PCO and what a pastor entered (often a shared family phone). Use list_pco_conflicts."
         : "Done.";
-      return { ...r, note };
+      return { ...r, checkins, note };
     },
   },
   {
@@ -549,4 +555,76 @@ const pcoTools: Tool[] = [
   },
 ];
 
-export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools];
+// ── Attendance + care pool (adults are marked by staff; kids come from PCO Check-Ins) ──
+function lastSunday(): string {
+  const d = new Date(); d.setUTCDate(d.getUTCDate() - d.getUTCDay());
+  return d.toISOString().slice(0, 10);
+}
+async function resolveMany(tx: TransactionSql, refs: string[]) {
+  const found: { id: string; name: string }[] = [];
+  const unresolved: string[] = [];
+  for (const ref of refs) {
+    try { found.push(await person(tx, ref)); } catch (e) { unresolved.push((e as Error).message); }
+  }
+  return { found, unresolved };
+}
+
+const attendanceTools: Tool[] = [
+  {
+    name: "mark_attended",
+    description: "Mark who was at a service (adults; kids come from PCO Check-Ins). Give names or ids, e.g. everyone the pastor remembers from Sunday. Date defaults to the most recent Sunday. Names that match nobody or several people come back unresolved: ask, then call again with ids.",
+    inputSchema: obj({ people: { type: "array", items: { type: "string" } }, date: { type: "string", description: "YYYY-MM-DD" } }, ["people"]),
+    run: async (tx, a) => {
+      const refs = (a.people as string[] | undefined) ?? [];
+      if (!refs.length) throw new ToolError("Give at least one person.");
+      const day = (a.date as string | undefined) ?? lastSunday();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new ToolError("date must be YYYY-MM-DD");
+      const { found, unresolved } = await resolveMany(tx, refs);
+      let added = 0;
+      for (const p of found) {
+        added += (await tx`insert into attendance (person_id, service_date, source, marked_by)
+                           values (${p.id}, ${day}, 'pastor', auth.uid()) on conflict do nothing returning 1`).length;
+      }
+      return { date: day, marked: found.map((p) => p.name), newly_added: added, unresolved };
+    },
+  },
+  {
+    name: "suggest_care_pool",
+    description: "People in the database who are NOT in the care pool yet but probably attend: PCO members, guests from the last year, and family of people already in the pool. Show the list to the pastor; whoever they confirm, pass to add_to_care_pool.",
+    inputSchema: obj({ limit: { type: "integer" } }),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => {
+      const limit = Math.min(Number(a.limit ?? 100), 300);
+      return await tx`
+        select p.id, concat_ws(' ', p.first_name, p.last_name) as name, p.status,
+               array_remove(array[
+                 case when p.status = 'member' then 'PCO member' end,
+                 case when p.first_visit_on >= current_date - 365 then 'first visit ' || p.first_visit_on end,
+                 case when exists (select 1 from people f where f.household_id = p.household_id and f.id <> p.id and in_care_pool(f))
+                      then 'family is in the pool' end
+               ], null) as reasons
+        from people p
+        where not in_care_pool(p) and not p.exclude_from_care and p.status not in ('moved','left','deceased')
+          and (p.birthdate is null or age_years(p.birthdate) >= 18)
+          and (p.status = 'member' or p.first_visit_on >= current_date - 365
+               or exists (select 1 from people f where f.household_id = p.household_id and f.id <> p.id and in_care_pool(f)))
+        order by cardinality(array_remove(array[
+                   case when p.status = 'member' then 1 end,
+                   case when p.first_visit_on >= current_date - 365 then 1 end], null)) desc, p.last_name, p.first_name
+        limit ${limit}`;
+    },
+  },
+  {
+    name: "add_to_care_pool",
+    description: "Put several people in the care pool at once (their status is not changed). Only after the pastor has confirmed the list: confirmed=true.",
+    inputSchema: obj({ people: { type: "array", items: { type: "string" } }, confirmed: { type: "boolean" } }, ["people"]),
+    run: async (tx, a) => {
+      if (!bool(a, "confirmed")) throw new ToolError("Show the pastor the list first. Call again with confirmed=true once they say yes.");
+      const { found, unresolved } = await resolveMany(tx, (a.people as string[] | undefined) ?? []);
+      for (const p of found) await tx`update people set care_confirmed_at = coalesce(care_confirmed_at, now()) where id = ${p.id}`;
+      return { added: found.map((p) => p.name), unresolved };
+    },
+  },
+];
+
+export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools];
