@@ -225,3 +225,16 @@ Deno.test("batches: Claude drafts with checks, can't send; non-admin can't see",
   assertEquals(el.data.length, 0);
   await sql`delete from batches`;
 });
+
+Deno.test("rest: day off and time off are the pastor's own", async () => {
+  await sql`delete from pastor_rest`;
+  const d = await call("roy", "set_day_off", { day: "friday" });
+  assert(!d.isError, d.text);
+  const v = await call("roy", "add_time_off", { starts_on: "2030-07-01", ends_on: "2030-07-10", note: "vacation" });
+  assert(!v.isError, v.text);
+  const l = await call("roy", "list_time_off");
+  assertEquals(l.data.rest.length, 2);
+  assertEquals((await call("elissa", "list_time_off")).data.rest.length, 0);
+  assert((await call("roy", "add_time_off", { starts_on: "2030-07-10", ends_on: "2030-07-01" })).isError);
+  await sql`delete from pastor_rest`;
+});
