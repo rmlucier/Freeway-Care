@@ -8,12 +8,13 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-// Supabase URL + publishable (anon) key come from android/local.properties (git-ignored)
-// or environment variables. Never commit them. CI builds with blanks.
-val local = Properties().apply {
-    val f = rootProject.file("local.properties"); if (f.exists()) f.inputStream().use { load(it) }
+// Supabase URL + publishable key: android/local.properties (git-ignored) > env vars (CI: repo variables).
+// Only the publishable key belongs in the app. Never a secret or service_role key. Not committed.
+fun props(path: String) = Properties().apply {
+    val f = rootProject.file(path); if (f.exists()) f.inputStream().use { load(it) }
 }
-fun cfg(key: String) = (local.getProperty(key) ?: System.getenv(key) ?: "").replace("\"", "")
+val local = props("local.properties")
+fun cfg(key: String) = (local.getProperty(key) ?: System.getenv(key)?.takeIf { it.isNotBlank() } ?: "").replace("\"", "")
 
 android {
     namespace = "church.freeway.care"
