@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Mac 2: copy to ~/Library/LaunchAgents/ and load with
+     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/church.freeway.healthcheck.plist -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>church.freeway.healthcheck</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/bash</string><string>-lc</string><string>$HOME/freeway-care/ops/healthcheck.sh</string></array>
+  <key>StartCalendarInterval</key>
+  <dict><key>Hour</key><integer>7</integer><key>Minute</key><integer>0</integer></dict>
+  <key>StandardOutPath</key><string>/tmp/church.freeway.healthcheck.log</string>
+  <key>StandardErrorPath</key><string>/tmp/church.freeway.healthcheck.log</string>
+</dict>
+</plist>
