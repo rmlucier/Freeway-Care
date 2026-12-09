@@ -1,0 +1,129 @@
+// Freeway Care · Claude connector (MCP, streamable HTTP, stateless JSON responses).
+// SPEC.md §11. Each request authenticates a per-pastor token, then runs every
+// query inside a transaction as that pastor (role authenticated + JWT claims),
+// so Postgres RLS decides what Claude can see — exactly what the pastor can see.
+import type { Sql, TransactionSql } from "npm:postgres@3.4.7";
+import { tools, ToolError } from "./tools.ts";
+
+export const SUPPORTED_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
+
+export const INSTRUCTIONS = `Freeway Care: pastoral care data for Freeway Church. You act as one pastor and see only what they can see.
+Rules (SPEC §11):
+- Confirm with the pastor before any write that changes more than one person, or changes status, needs_care, or anything that removes data.
+- You can never send texts, approve drafts, or mark batches ready. Those happen only in the app.
+- Never put prayer, pressure-point, private-note, or quick-note content into drafts or openers.
+- When a name is ambiguous, ask which person they mean. Tools return candidates instead of guessing.
+- Never invent dates. "Friday" means the next Friday.
+- There are no giving records and there never will be. Don't ask for or store amounts.
+- Every read of care items and every write is logged in the audit log as you, acting for this pastor.`;
+
+type Json = Record<string, unknown>;
+interface Caller { pastorId: string; churchId: string; name: string; role: string }
+
+const enc = new TextEncoder();
+export async function sha256Hex(s: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", enc.encode(s));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function tokenFrom(req: Request): string | null {
+  const auth = req.headers.get("authorization");
+  if (auth?.toLowerCase().startsWith("bearer ")) return auth.slice(7).trim();
+  // Claude custom connectors take a URL, so also accept .../mcp/<token>
+  const parts = new URL(req.url).pathname.split("/").filter(Boolean);
+  const last = parts[parts.length - 1];
+  if (last && last.startsWith("fwc_")) return last;
+  return null;
+}
+
+async function authenticate(sql: Sql, token: string | null): Promise<Caller | null> {
+  if (!token || !/^fwc_[0-9a-f]{64}$/.test(token)) return null;
+  const hash = await sha256Hex(token);
+  const rows = await sql`
+    update mcp_tokens t set last_used_at = now()
+    from pastors p
+    where t.token_hash = ${hash} and t.kind = 'claude' and t.revoked_at is null
+      and p.id = t.pastor_id and p.active and p.church_id = t.church_id
+    returning p.id as pastor_id, p.church_id, p.name, p.role`;
+  if (rows.length !== 1) return null;
+  const r = rows[0];
+  return { pastorId: r.pastor_id, churchId: r.church_id, name: r.name, role: r.role };
+}
+
+/** Run fn inside a transaction impersonating the pastor, so RLS applies. */
+export async function asPastor<T>(sql: Sql, caller: Caller, fn: (tx: TransactionSql) => Promise<T>): Promise<T> {
+  return await sql.begin(async (tx) => {
+    const claims = JSON.stringify({ sub: caller.pastorId, role: "authenticated" });
+    await tx`select set_config('request.jwt.claims', ${claims}, true),
+                    set_config('app.via', 'claude', true),
+                    set_config('role', 'authenticated', true)`;
+    return await fn(tx);
+  }) as T;
+}
+
+function rpcResult(id: unknown, result: unknown) { return { jsonrpc: "2.0", id, result }; }
+function rpcError(id: unknown, code: number, message: string) { return { jsonrpc: "2.0", id: id ?? null, error: { code, message } }; }
+
+function json(body: unknown, status = 200, extra: Record<string, string> = {}): Response {
+  return new Response(body === null ? null : JSON.stringify(body), {
+    status, headers: { "content-type": "application/json", ...extra },
+  });
+}
+
+export function makeHandler(sql: Sql) {
+  return async (req: Request): Promise<Response> => {
+    if (req.method === "GET" || req.method === "DELETE") {
+      return json(rpcError(null, -32000, "Method not allowed: stateless server, POST only"), 405, { allow: "POST" });
+    }
+    if (req.method !== "POST") return json(rpcError(null, -32000, "Method not allowed"), 405);
+
+    const caller = await authenticate(sql, tokenFrom(req));
+    if (!caller) return json(rpcError(null, -32001, "Unauthorized"), 401, { "www-authenticate": "Bearer" });
+    if (!["admin", "pastor"].includes(caller.role)) {
+      return json(rpcError(null, -32001, "This connector is for pastors only"), 403);
+    }
+
+    let msg: Json;
+    try { msg = await req.json(); } catch { return json(rpcError(null, -32700, "Parse error"), 400); }
+    if (Array.isArray(msg)) return json(rpcError(null, -32600, "Batching not supported"), 400);
+
+    const { id, method, params } = msg as { id?: unknown; method?: string; params?: Json };
+    if (id === undefined) return new Response(null, { status: 202 });   // notification
+
+    switch (method) {
+      case "initialize": {
+        const asked = String(params?.protocolVersion ?? "");
+        return json(rpcResult(id, {
+          protocolVersion: SUPPORTED_VERSIONS.includes(asked) ? asked : SUPPORTED_VERSIONS[0],
+          capabilities: { tools: { listChanged: false } },
+          serverInfo: { name: "freeway-care", version: "0.1.0" },
+          instructions: `${INSTRUCTIONS}\nYou are acting for ${caller.name}.`,
+        }));
+      }
+      case "ping":
+        return json(rpcResult(id, {}));
+      case "tools/list":
+        return json(rpcResult(id, {
+          tools: tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema,
+                                     annotations: t.annotations })),
+        }));
+      case "tools/call": {
+        const name = String(params?.name ?? "");
+        const tool = tools.find((t) => t.name === name);
+        if (!tool) return json(rpcError(id, -32602, `Unknown tool: ${name}`));
+        const args = (params?.arguments ?? {}) as Json;
+        try {
+          const out = await asPastor(sql, caller, (tx) => tool.run(tx, args, caller));
+          return json(rpcResult(id, { content: [{ type: "text", text: JSON.stringify(out, null, 1) }] }));
+        } catch (e) {
+          const text = e instanceof ToolError ? e.message
+            : (e as { code?: string }).code === "42501" ? "Not allowed: you can't see or change that."
+            : `Database error: ${(e as Error).message}`;
+          return json(rpcResult(id, { content: [{ type: "text", text }], isError: true }));
+        }
+      }
+      default:
+        return json(rpcError(id, -32601, `Method not found: ${method}`));
+    }
+  };
+}

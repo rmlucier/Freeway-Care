@@ -21,11 +21,11 @@ Read `SPEC.md` before any work. Start every session in plan mode. Build in the o
 - Every table has `church_id` and RLS on. Policies fail closed: a role gets access only when a policy grants it.
 - Sensitive tables are not directly selectable. Read them through the `read_*` RPCs, which check access and write the audit row.
 - New migration per change: `supabase/migrations/<timestamp>_<name>.sql`. Never edit a migration that has reached `main`.
-- Run `ops/test-db.sh` before every commit that touches `supabase/`.
+- Run `ops/test-db.sh` (and `ops/test-mcp.sh` for connector changes) before every commit that touches `supabase/`.
 
 ## Layout
 - `android/` Kotlin + Compose app (step 5+)
 - `supabase/migrations/` schema · `supabase/seed.sql` fake data · `supabase/tests/` SQL tests
-- `supabase/functions/mcp/` Claude connector (step 3)
+- `supabase/functions/mcp/` Claude connector (step 3): `ops/test-mcp.sh`
 - `ops/` Mac 2 scripts (backups, health check) and dev scripts
 - `docs/` policy, crisis protocol, lost-phone card, one-page guide
