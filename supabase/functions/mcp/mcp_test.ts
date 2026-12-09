@@ -4,6 +4,7 @@
 import postgres from "npm:postgres@3.4.7";
 import { assert, assertEquals, assertMatch } from "jsr:@std/assert@1";
 import { makeHandler, sha256Hex } from "./server.ts";
+import { tools } from "./tools.ts";
 
 const DB = Deno.env.get("LOCAL_DB_URL") ?? "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 if (!/127\.0\.0\.1|localhost/.test(DB)) throw new Error("Refusing to run tests against a non-local database");
@@ -284,4 +285,19 @@ Deno.test("Care Level + Paul/Timothy", async () => {
   assert(!e.isError, e.text);
   await sql`delete from mentorships`;
   await sql`update care_levels set override_level = null, override_until = null`;
+});
+
+Deno.test("Connectedness rings: read, movement, override; no vibe tool", async () => {
+  const c = await call("roy", "list_by_ring", {});
+  assert(!c.isError, c.text);
+  const d = await call("roy", "connectedness", { person: "Dave Demo" });
+  assert(!d.isError, d.text);
+  assertEquals(d.data.ring, "core");
+  assert(!(await call("roy", "ring_movement", {})).isError);
+  const o = await call("roy", "override_ring", { person: "Mark Mockup", ring: "connected", reason: "new on the team" });
+  assert(!o.isError, o.text);
+  assertEquals(o.data.ring, "connected");
+  assert((await call("roy", "override_ring", { person: "Mark Mockup", ring: "core", reason: "" })).isError);
+  assert(!(await call("roy", "override_ring", { person: "Mark Mockup", ring: null, reason: "clear" })).isError);
+  assert(!tools.some((t) => /vibe/.test(t.name)), "Claude has no vibe tool");
 });

@@ -19,6 +19,11 @@ object NudgeLogic {
     fun waitingKey(personId: String, since: String?) = "n_waiting:$personId:${since?.take(19)}"
     fun promiseKey(promiseId: String) = "n_promise:$promiseId"
 
+    /** Monthly vibe check (§8c): from the chosen day of the month (default 1st), 10:00–16:59, once a month. */
+    fun vibeDue(now: LocalDateTime, lastSentMonth: String?, day: Int = 1): Boolean =
+        now.dayOfMonth >= day.coerceIn(1, 28) && now.hour in 10..16 && now.dayOfWeek != DayOfWeek.SUNDAY &&
+            lastSentMonth != now.toLocalDate().toString().take(7)
+
     fun todayText(names: List<String>): String? = when {
         names.isEmpty() -> null
         names.size <= 4 -> "Today: ${names.joinToString(", ")}"

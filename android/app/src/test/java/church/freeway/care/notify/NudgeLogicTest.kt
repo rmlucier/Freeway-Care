@@ -37,4 +37,13 @@ class NudgeLogicTest {
         assertEquals("Today: Mark, Dave, Jim", NudgeLogic.todayText(listOf("Mark", "Dave", "Jim")))
         assertEquals("Today: A, B, C and 2 more", NudgeLogic.todayText(listOf("A", "B", "C", "D", "E")))
     }
+
+    @Test fun vibeMonthly() {
+        val tue = LocalDateTime.of(2027, 2, 2, 11, 0)   // Tuesday the 2nd
+        assertTrue(NudgeLogic.vibeDue(tue, "2027-01"))
+        assertFalse(NudgeLogic.vibeDue(tue, "2027-02"))
+        assertFalse(NudgeLogic.vibeDue(tue.withHour(8), null))
+        assertFalse(NudgeLogic.vibeDue(tue, null, day = 15))
+        assertFalse(NudgeLogic.vibeDue(LocalDateTime.of(2027, 2, 7, 11, 0), null))   // Sunday
+    }
 }
