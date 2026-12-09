@@ -198,3 +198,30 @@ Deno.test("voice profile is the pastor's own; Elissa can't see Roy's", async () 
   assertEquals((await call("elissa", "get_voice_profile")).data.recent_edits, undefined);
   await sql`delete from voice_profiles`; await sql`delete from draft_edits`;
 });
+
+Deno.test("batches: Claude drafts with checks, can't send; non-admin can't see", async () => {
+  const c = await call("roy", "create_batch", { name: "Test Christmas", occasion: "christmas_eve" });
+  assert(!c.isError, c.text);
+  const bad = await call("roy", "add_drafts", { batch: "Test Christmas", drafts: [
+    { person: "Frank Fixture", body: "hey man you coming thursday?" },
+    { person: "Rita Regular", body: "hey man you coming thursday night?" },
+  ] });
+  assert(bad.isError && /first|start/.test(bad.text), bad.text);
+  const robotic = await call("roy", "add_drafts", { batch: "Test Christmas", drafts: [{ person: "Frank Fixture", body: "Just wanted to reach out — come Thursday" }] });
+  assert(robotic.isError && /Rewrite/.test(robotic.text), robotic.text);
+  const minor = await call("roy", "add_drafts", { batch: "Test Christmas", drafts: [{ person: "Parker Practice", body: "you coming thursday?" }] });
+  assert(minor.isError, "minor solo draft refused");
+  const ok = await call("roy", "add_drafts", { batch: "Test Christmas", drafts: [
+    { person: "Frank Fixture", body: "you coming christmas eve?" },
+    { thread: "Pete & Paula", body: "pete, paula, save you two a seat thursday?" },
+  ] });
+  assert(!ok.isError, ok.text);
+  const f = await call("roy", "finish_drafting", { batch: "Test Christmas" });
+  assert(!f.isError, f.text);
+  const g = await call("roy", "get_batch", { batch: "Test Christmas" });
+  assertEquals(g.data.status, "review");
+  assert(g.data.drafts.every((d: { status: string }) => d.status === "pending"), "nothing approved by Claude");
+  const el = await call("elissa", "list_batches");
+  assertEquals(el.data.length, 0);
+  await sql`delete from batches`;
+});

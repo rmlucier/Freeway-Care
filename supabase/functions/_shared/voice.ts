@@ -31,3 +31,33 @@ export function checkDraft(text: string, banned: Banned[], ctx: DraftContext): s
   }
   return v;
 }
+
+/** Shape of a text for the batch variation rule: first word, sentence count, question or not. */
+function shape(t: string): string {
+  const first = (t.trim().toLowerCase().match(/^[a-z']+/)?.[0]) ?? "";
+  return `${first}|${sentences(t).length}|${t.trim().endsWith("?") ? "q" : "s"}`;
+}
+
+/**
+ * Batch variation (§12a.4): no two drafts share their first 4 words; no sentence shape covers more
+ * than 20% of a batch (checked once there are 5+ drafts); lengths must vary.
+ */
+export function checkBatchVariation(bodies: string[]): string[] {
+  const v: string[] = [];
+  const first4 = new Map<string, number>();
+  for (const b of bodies) {
+    const k = b.toLowerCase().replace(/[^a-z0-9' ]/g, " ").split(/\s+/).filter(Boolean).slice(0, 4).join(" ");
+    first4.set(k, (first4.get(k) ?? 0) + 1);
+  }
+  for (const [k, n] of first4) if (n > 1) v.push(`${n} drafts start with "${k}"`);
+  if (bodies.length >= 5) {
+    const shapes = new Map<string, number>();
+    for (const b of bodies) shapes.set(shape(b), (shapes.get(shape(b)) ?? 0) + 1);
+    for (const [k, n] of shapes) {
+      if (n / bodies.length > 0.2) v.push(`${n} of ${bodies.length} drafts share one pattern (${k.split("|")[0] || "no opener"}…, ${k.split("|")[1]} sentence${k.split("|")[1] === "1" ? "" : "s"}, ${k.endsWith("q") ? "question" : "statement"}); max 20%`);
+    }
+    const words = bodies.map((b) => b.split(/\s+/).length);
+    if (Math.max(...words) - Math.min(...words) < 4) v.push("lengths barely vary; mix short (4-6 words) and longer texts");
+  }
+  return v;
+}

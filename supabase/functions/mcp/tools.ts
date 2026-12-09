@@ -2,7 +2,7 @@
 // transaction as the calling pastor, so RLS limits what it can see or change.
 // No tool sends a text, approves a draft, or hard-deletes anything.
 import type { Sql, TransactionSql } from "npm:postgres@3.4.7";
-import { checkDraft, type Banned } from "../_shared/voice.ts";
+import { checkBatchVariation, checkDraft, type Banned } from "../_shared/voice.ts";
 import { syncCheckIns, syncGroups, syncPco, type FetchFn, type PcoCreds } from "../_shared/pco.ts";
 
 export class ToolError extends Error {}
@@ -745,4 +745,135 @@ const todayTools: Tool[] = [
   },
 ];
 
-export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools];
+
+// ── Batches (step 11). Claude drafts; only the app approves and sends. Admin only (RLS). ──
+async function batchRef(tx: TransactionSql, ref: string | null) {
+  if (!ref) throw new ToolError(`Missing "batch".`);
+  const rows = UUID.test(ref)
+    ? await tx`select id, name, status from batches where id = ${ref}`
+    : await tx`select id, name, status from batches where lower(name) = lower(${ref}) and status not in ('done','cancelled') order by created_at desc`;
+  if (!rows.length) throw new ToolError(`No batch "${ref}" (batches are for the admin pastor).`);
+  return rows[0] as { id: string; name: string; status: string };
+}
+
+/** Resolve a recipient: a thread id/label, or a person (solo text). */
+async function recipient(tx: TransactionSql, d: Args): Promise<{ person_id: string | null; thread_id: string | null; name: string }> {
+  const t = str(d, "thread", false);
+  if (t) {
+    const rows = UUID.test(t) ? await tx`select id, label from threads where id = ${t}` : await tx`select id, label from threads where lower(label) = lower(${t})`;
+    if (rows.length !== 1) throw new ToolError(`Thread "${t}" ${rows.length ? "is ambiguous" : "not found"}.`);
+    return { person_id: null, thread_id: rows[0].id, name: rows[0].label ?? "thread" };
+  }
+  const p = await person(tx, str(d, "person"));
+  return { person_id: p.id, thread_id: null, name: p.name };
+}
+
+const batchTools: Tool[] = [
+  {
+    name: "create_batch",
+    description: "Start a seasonal batch (Christmas Eve, Easter, custom). Admin pastor only. Then add_drafts, then finish_drafting. You can never approve or send: the pastor reviews each draft and sends from the app.",
+    inputSchema: obj({ name: { type: "string" }, occasion: { type: "string" } }, ["name"]),
+    run: async (tx, a) => {
+      const [b] = await tx`insert into batches (name, occasion) values (${str(a, "name")}, ${str(a, "occasion", false)}) returning id, name, status`;
+      return b;
+    },
+  },
+  {
+    name: "add_drafts",
+    description: "Add drafts to a batch: one per person (solo) or per thread (couple/teen_parent; name both people in the text). Every draft is checked against the pastor's voice and banned phrases, and the whole batch for variation (no two drafts share their first 4 words, no pattern over 20%). If anything fails, nothing is saved: rewrite and call again. Never put prayer, pressure points, private notes, or ratings in a draft. Max 80 per batch. Under-18s only through a teen_parent thread; do-not-text people are refused.",
+    inputSchema: obj({
+      batch: { type: "string", description: "Batch name or id" },
+      drafts: { type: "array", items: obj({ person: P, thread: { type: "string", description: "Thread label or id (instead of person)" }, body: { type: "string" } }, ["body"]) },
+    }, ["batch", "drafts"]),
+    run: async (tx, a) => {
+      const b = await batchRef(tx, str(a, "batch"));
+      if (!["draft", "review"].includes(b.status)) throw new ToolError(`Batch "${b.name}" is ${b.status}; it can't take drafts.`);
+      const list = (a.drafts as Args[] | undefined) ?? [];
+      if (!list.length) throw new ToolError("No drafts given.");
+      const problems: string[] = [];
+      const rows: { person_id: string | null; thread_id: string | null; body: string; name: string }[] = [];
+      for (const d of list) {
+        const r = await recipient(tx, d);
+        const body = str(d, "body")!;
+        const v = await draftCheck(tx, body, "batch", r.person_id);
+        if (v.length) problems.push(`${r.name}: ${v.join("; ")}`);
+        rows.push({ ...r, body });
+      }
+      const existing = await tx`select body from drafts where batch_id = ${b.id} and status <> 'skipped'`;
+      const variation = checkBatchVariation([...existing.map((e) => e.body as string), ...rows.map((r) => r.body)]);
+      if (problems.length || variation.length) {
+        throw new ToolError(`Rewrite (nothing was saved): ${[...problems, ...variation].join(" | ")}`);
+      }
+      const [{ n }] = await tx`select coalesce(max(sort_order), 0)::int as n from drafts where batch_id = ${b.id}`;
+      let i = n;
+      for (const r of rows) {
+        await tx`insert into drafts (batch_id, person_id, thread_id, body, sort_order)
+                 values (${b.id}, ${r.person_id}, ${r.thread_id}, ${r.body}, ${++i})`;
+      }
+      return { batch: b.name, added: rows.map((r) => r.name) };
+    },
+  },
+  {
+    name: "update_draft",
+    description: "Rewrite one pending draft (same voice, banned-phrase and variation checks). Approved or sent drafts can't be changed here.",
+    inputSchema: obj({ draft: { type: "string", description: "Draft id" }, body: { type: "string" } }, ["draft", "body"]),
+    run: async (tx, a) => {
+      const id = str(a, "draft")!;
+      if (!UUID.test(id)) throw new ToolError(`"draft" must be an id from get_batch.`);
+      const [d] = await tx`select id, batch_id, person_id, status from drafts where id = ${id}`;
+      if (!d) throw new ToolError("Draft not found.");
+      if (d.status !== "pending") throw new ToolError(`Draft is ${d.status}; only pending drafts can be rewritten.`);
+      const body = str(a, "body")!;
+      const v = await draftCheck(tx, body, "batch", d.person_id);
+      const others = await tx`select body from drafts where batch_id = ${d.batch_id} and id <> ${id} and status <> 'skipped'`;
+      v.push(...checkBatchVariation([...others.map((o) => o.body as string), body]));
+      if (v.length) throw new ToolError(`Rewrite (nothing was saved): ${v.join(" | ")}`);
+      await tx`update drafts set body = ${body} where id = ${id}`;
+      return { ok: true };
+    },
+  },
+  {
+    name: "list_batches",
+    description: "Batches with counts by status.",
+    inputSchema: obj({}),
+    annotations: { readOnlyHint: true },
+    run: async (tx) => tx`
+      select b.id, b.name, b.occasion, b.status, b.created_at,
+             count(d.*)::int as drafts,
+             count(*) filter (where d.status = 'sent')::int as sent,
+             count(*) filter (where d.status in ('approved','sending'))::int as to_send
+      from batches b left join drafts d on d.batch_id = b.id
+      group by b.id order by b.created_at desc limit 20`,
+  },
+  {
+    name: "get_batch",
+    description: "One batch with every draft: recipient, text, status (pending/approved/skipped/sent/failed/manual/unknown).",
+    inputSchema: obj({ batch: { type: "string" } }, ["batch"]),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => {
+      const b = await batchRef(tx, str(a, "batch"));
+      const drafts = await tx`
+        select d.id, coalesce(t.label, concat_ws(' ', p.first_name, p.last_name)) as recipient, d.body, d.status, d.sent_at, d.error
+        from drafts d left join people p on p.id = d.person_id left join threads t on t.id = d.thread_id
+        where d.batch_id = ${b.id} order by d.sort_order`;
+      return { ...b, drafts };
+    },
+  },
+  {
+    name: "finish_drafting",
+    description: "Tell the app the drafts are ready for the pastor to review (status → review). This does not approve or send anything; the pastor swipes through each draft in the app and presses Send.",
+    inputSchema: obj({ batch: { type: "string" } }, ["batch"]),
+    run: async (tx, a) => {
+      const b = await batchRef(tx, str(a, "batch"));
+      if (b.status !== "draft") throw new ToolError(`Batch is already ${b.status}.`);
+      const bodies = (await tx`select body from drafts where batch_id = ${b.id}`).map((r) => r.body as string);
+      if (!bodies.length) throw new ToolError("Add drafts first.");
+      const v = checkBatchVariation(bodies);
+      if (v.length) throw new ToolError(`Fix variation first: ${v.join(" | ")}`);
+      await tx`update batches set status = 'review' where id = ${b.id}`;
+      return { batch: b.name, drafts: bodies.length, next: "The pastor reviews and sends in the app (Batches)." };
+    },
+  },
+];
+
+export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools];
