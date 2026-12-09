@@ -34,4 +34,4 @@ jobs:
       - name: Type-check and test the Claude connector
         run: |
           deno check supabase/functions/mcp/index.ts
-          deno test --allow-net --allow-env --allow-read supabase/functions/mcp/mcp_test.ts
+          deno test --allow-net --allow-env --allow-read supabase/functions/mcp/mcp_test.ts supabase/functions/_shared/pco_test.ts

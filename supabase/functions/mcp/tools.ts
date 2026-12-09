@@ -1,17 +1,20 @@
 // Freeway Care · connector tools (SPEC.md §11). Every tool runs inside a
 // transaction as the calling pastor, so RLS limits what it can see or change.
 // No tool sends a text, approves a draft, or hard-deletes anything.
-import type { TransactionSql } from "npm:postgres@3.4.7";
+import type { Sql, TransactionSql } from "npm:postgres@3.4.7";
+import { syncPco, type FetchFn, type PcoCreds } from "../_shared/pco.ts";
 
 export class ToolError extends Error {}
 type Args = Record<string, unknown>;
-interface Caller { pastorId: string; churchId: string; name: string }
+interface Caller { pastorId: string; churchId: string; name: string; role?: string }
+export interface Deps { pcoFetch?: FetchFn; pcoCreds?: PcoCreds }
 export interface Tool {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
   annotations?: Record<string, unknown>;
-  run: (tx: TransactionSql, args: Args, caller: Caller) => Promise<unknown>;
+  run?: (tx: TransactionSql, args: Args, caller: Caller) => Promise<unknown>;
+  runSystem?: (sql: Sql, args: Args, caller: Caller, deps: Deps) => Promise<unknown>;
 }
 
 // ── helpers ────────────────────────────────────────────────────────────────
@@ -494,4 +497,47 @@ const writeTools: Tool[] = [
   },
 ];
 
-export const tools: Tool[] = [...readTools, ...writeTools];
+// ── PCO sync (§10) ─────────────────────────────────────────────────────────
+const pcoTools: Tool[] = [
+  {
+    name: "pco_sync",
+    description: "Admin only. Pull people, households, phones, emails and birthdays from Planning Center now. Pastor-edited fields are never overwritten; differences become conflicts to review. Runs nightly too.",
+    inputSchema: obj({}),
+    runSystem: async (sql, _a, c, deps) => {
+      const creds = deps.pcoCreds ?? { appId: Deno.env.get("PCO_APP_ID") ?? "", secret: Deno.env.get("PCO_SECRET") ?? "" };
+      if (!creds.appId || !creds.secret) throw new ToolError("PCO isn't connected yet: PCO_APP_ID and PCO_SECRET are missing from Supabase secrets.");
+      const r = await syncPco(sql, c.churchId, creds, deps.pcoFetch);
+      return { ...r, note: r.conflicts ? "Some fields differ between PCO and what a pastor entered. Use list_pco_conflicts." : undefined };
+    },
+  },
+  {
+    name: "pco_sync_status",
+    description: "When PCO last synced, what changed, and how many conflicts are waiting.",
+    inputSchema: obj({}),
+    annotations: { readOnlyHint: true },
+    run: async (tx) => ({
+      last_runs: await tx`select started_at, ok, seen, created, updated, skipped, conflicts, error from pco_sync_runs order by started_at desc limit 5`,
+      open_conflicts: (await tx`select count(*)::int as n from pco_conflicts where resolved_at is null`)[0].n,
+    }),
+  },
+  {
+    name: "list_pco_conflicts",
+    description: "Fields where PCO and the app disagree (a pastor edited it here, PCO changed it there). Show both values and ask the pastor which to keep.",
+    inputSchema: obj({}),
+    annotations: { readOnlyHint: true },
+    run: async (tx) => await tx`
+      select c.id, concat_ws(' ', p.first_name, p.last_name) as person, c.field, c.app_value, c.pco_value, c.note, c.detected_at
+      from pco_conflicts c join people p on p.id = c.person_id where c.resolved_at is null order by c.detected_at`,
+  },
+  {
+    name: "resolve_pco_conflict",
+    description: "Settle one PCO conflict after the pastor decides: keep_app (keep what's in the app) or take_pco (use PCO's value).",
+    inputSchema: obj({ id: { type: "string" }, resolution: { type: "string", enum: ["keep_app", "take_pco"] } }, ["id", "resolution"]),
+    run: async (tx, a) => {
+      await tx`select resolve_pco_conflict(${str(a, "id")}::uuid, ${oneOf(a, "resolution", ["keep_app", "take_pco"])})`;
+      return { resolved: a.id, resolution: a.resolution };
+    },
+  },
+];
+
+export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools];

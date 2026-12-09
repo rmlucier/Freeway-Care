@@ -1,0 +1,161 @@
+// PCO sync tests against LOCAL Supabase with a fake Planning Center. Run: ops/test-mcp.sh
+import postgres from "npm:postgres@3.4.7";
+import { assert, assertEquals } from "jsr:@std/assert@1";
+import { syncPco, type FetchFn } from "./pco.ts";
+import { makeHandler, sha256Hex } from "../mcp/server.ts";
+
+const DB = Deno.env.get("LOCAL_DB_URL") ?? "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
+if (!/127\.0\.0\.1|localhost/.test(DB)) throw new Error("Refusing to run tests against a non-local database");
+const sql = postgres(DB, { max: 3, onnotice: () => {} });
+const CH = "00000000-0000-0000-0000-00000000c001";
+const ROY = "00000000-0000-0000-0000-0000000000a1";
+const ELISSA = "00000000-0000-0000-0000-0000000000a2";
+const creds = { appId: "fake", secret: "fake" };
+
+// Fake PCO people. Mutate between syncs to simulate changes in Planning Center.
+type P = { id: string; first: string; last: string; gender: string; birthdate?: string; phone?: string; email?: string; hh?: string; membership?: string; status?: string };
+let pco: P[] = [];
+const fake: FetchFn = (url) => {
+  const page = Number(new URL(url).searchParams.get("offset") ?? 0);
+  const slice = pco.slice(page, page + 2);   // 2 per page to exercise pagination
+  const included: unknown[] = [];
+  const data = slice.map((p) => {
+    const rels: Record<string, unknown> = { phone_numbers: { data: [] }, emails: { data: [] }, households: { data: [] } };
+    if (p.phone) { rels.phone_numbers = { data: [{ id: `ph${p.id}`, type: "PhoneNumber" }] }; included.push({ id: `ph${p.id}`, type: "PhoneNumber", attributes: { number: p.phone, location: "Mobile", primary: true } }); }
+    if (p.email) { rels.emails = { data: [{ id: `em${p.id}`, type: "Email" }] }; included.push({ id: `em${p.id}`, type: "Email", attributes: { address: p.email, primary: true } }); }
+    if (p.hh) { rels.households = { data: [{ id: p.hh, type: "Household" }] }; included.push({ id: p.hh, type: "Household", attributes: { name: `${p.last} Household` } }); }
+    return { id: p.id, type: "Person", attributes: { first_name: p.first, last_name: p.last, gender: p.gender, birthdate: p.birthdate ?? null, membership: p.membership ?? "Visitor", status: p.status ?? "active", created_at: "2026-11-01T00:00:00Z", avatar: "https://x/static/no_photo_thumbnail.svg" }, relationships: rels };
+  });
+  const next = page + 2 < pco.length ? `https://api.planningcenteronline.com/people/v2/people?offset=${page + 2}` : undefined;
+  return Promise.resolve(new Response(JSON.stringify({ data, included, links: { next } }), { status: 200 }));
+};
+
+async function person(pcoId: string) { return (await sql`select * from people where pco_id = ${pcoId}`)[0]; }
+
+Deno.test.beforeEach(async () => {
+  await sql`delete from pco_conflicts`; await sql`delete from pco_import_allowlist`;
+  await sql`delete from people where pco_id like 'T%'`; await sql`delete from households where pco_household_id like 'TH%'`;
+  pco = [
+    { id: "T1", first: "Adam", last: "Alpha", gender: "Male", birthdate: "1980-01-02", phone: "(517) 555-0201", email: "Adam@Example.test", hh: "TH1", membership: "Member" },
+    { id: "T2", first: "Beth", last: "Alpha", gender: "Female", phone: "517-555-0202", hh: "TH1" },
+    { id: "T3", first: "Carl", last: "Charlie", gender: "M" },
+  ];
+});
+Deno.test.afterAll(async () => {
+  await sql`delete from pco_conflicts`; await sql`delete from people where pco_id like 'T%'`;
+  await sql`delete from households where pco_household_id like 'TH%'`; await sql`delete from mcp_tokens`; await sql.end();
+});
+
+Deno.test("first sync creates people with households, E.164 phones, pastors by gender", async () => {
+  const r = await syncPco(sql, CH, creds, fake);
+  assertEquals([r.seen, r.created, r.conflicts], [3, 3, 0]);
+  const a = await person("T1"), b = await person("T2");
+  assertEquals(a.phone_e164, "+15175550201");
+  assertEquals(a.email, "adam@example.test");
+  assertEquals(a.status, "member");
+  assertEquals(b.status, "guest");
+  assertEquals(a.assigned_pastor, ROY);
+  assertEquals(b.assigned_pastor, ELISSA);
+  assertEquals(a.household_id, b.household_id);
+  assertEquals(a.photo_url, null, "PCO placeholder avatar is not stored");
+});
+
+Deno.test("re-running with no PCO changes changes nothing", async () => {
+  await syncPco(sql, CH, creds, fake);
+  const r = await syncPco(sql, CH, creds, fake);
+  assertEquals([r.created, r.updated, r.conflicts], [0, 0, 0]);
+});
+
+Deno.test("PCO change flows in when no pastor edited the field", async () => {
+  await syncPco(sql, CH, creds, fake);
+  pco[2].last = "Charleston";
+  const r = await syncPco(sql, CH, creds, fake);
+  assertEquals(r.updated, 1);
+  assertEquals((await person("T3")).last_name, "Charleston");
+});
+
+Deno.test("pastor edit + PCO change → conflict, pastor value kept; resolve take_pco", async () => {
+  await syncPco(sql, CH, creds, fake);
+  await sql`update people set email = 'adam.new@example.test' where pco_id = 'T1'`;   // pastor edits
+  pco[0].email = "adam.pco@example.test";                                            // PCO changes too
+  const r = await syncPco(sql, CH, creds, fake);
+  assertEquals(r.conflicts, 1);
+  assertEquals((await person("T1")).email, "adam.new@example.test", "pastor value not overwritten");
+  const [c] = await sql`select * from pco_conflicts where field = 'email' and resolved_at is null`;
+  assertEquals([c.app_value, c.pco_value], ["adam.new@example.test", "adam.pco@example.test"]);
+  // resolving as a pastor through the RPC
+  await sql.begin(async (tx) => {
+    await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: ROY, role: "authenticated" })}, true), set_config('role','authenticated',true)`;
+    await tx`select resolve_pco_conflict(${c.id}, 'take_pco')`;
+  });
+  assertEquals((await person("T1")).email, "adam.pco@example.test");
+});
+
+Deno.test("pastor edit with PCO unchanged is left alone on every sync", async () => {
+  await syncPco(sql, CH, creds, fake);
+  await sql`update people set nickname = 'Ace' where pco_id = 'T1'`;
+  const r = await syncPco(sql, CH, creds, fake);
+  assertEquals([r.updated, r.conflicts], [0, 0]);
+  assertEquals((await person("T1")).nickname, "Ace");
+});
+
+Deno.test("pilot allowlist imports only listed people", async () => {
+  await sql`insert into pco_import_allowlist (church_id, pco_id) values (${CH}, 'T1'), (${CH}, 'T3')`;
+  const r = await syncPco(sql, CH, creds, fake);
+  assertEquals([r.created, r.skipped], [2, 1]);
+  assertEquals(await person("T2"), undefined);
+});
+
+Deno.test("phone already used by someone else → person created without it, conflict flagged", async () => {
+  pco[2].phone = pco[0].phone;     // two PCO people share a phone
+  const r = await syncPco(sql, CH, creds, fake);
+  assertEquals(r.created, 3);
+  assertEquals((await person("T3")).phone_e164, null);
+  assertEquals((await sql`select count(*)::int as n from pco_conflicts where field = 'phone_e164'`)[0].n, 1);
+});
+
+Deno.test("inactive in PCO is flagged, status not changed", async () => {
+  await syncPco(sql, CH, creds, fake);
+  pco[2].status = "inactive";
+  await syncPco(sql, CH, creds, fake);
+  assertEquals((await person("T3")).status, "guest");
+  assertEquals((await sql`select count(*)::int as n from pco_conflicts where field = 'pco_status'`)[0].n, 1);
+});
+
+Deno.test("someone entered by hand is linked by phone; differing names become conflicts, not overwrites", async () => {
+  await sql`insert into people (church_id, first_name, last_name, phone_e164) values (${CH}, 'Carlie', 'Hand', '+15175550299')`;
+  pco[2].phone = "517-555-0299";
+  const r = await syncPco(sql, CH, creds, fake);
+  assertEquals(r.created, 2);
+  const c = await person("T3");
+  assertEquals([c.first_name, c.last_name], ["Carlie", "Hand"]);
+  assertEquals((await sql`select count(*)::int as n from pco_conflicts where person_id = ${c.id}`)[0].n, 2);
+});
+
+Deno.test("a failed PCO call is recorded and nothing half-applies", async () => {
+  const broken: FetchFn = () => Promise.resolve(new Response("nope", { status: 401 }));
+  let threw = false;
+  try { await syncPco(sql, CH, creds, broken); } catch { threw = true; }
+  assert(threw);
+  const [run] = await sql`select ok, error from pco_sync_runs order by started_at desc limit 1`;
+  assertEquals(run.ok, false);
+  assert(String(run.error).includes("401"));
+});
+
+Deno.test("connector: pco_sync is admin-only", async () => {
+  const mint = async (id: string) => {
+    const t = "fwc_" + crypto.randomUUID().replaceAll("-", "") + crypto.randomUUID().replaceAll("-", "");
+    await sql`insert into mcp_tokens (church_id, pastor_id, kind, token_hash) values (${CH}, ${id}, 'claude', ${await sha256Hex(t)})`;
+    return t;
+  };
+  const handler = makeHandler(sql, { pcoFetch: fake, pcoCreds: creds });
+  const call = async (tok: string) => (await (await handler(new Request("http://x/mcp", {
+    method: "POST", headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "pco_sync", arguments: {} } }),
+  }))).json()).result;
+  const el = await call(await mint(ELISSA));
+  assert(el.isError && /admin/.test(el.content[0].text));
+  const roy = await call(await mint(ROY));
+  assert(!roy.isError, roy.content[0].text);
+  assertEquals(JSON.parse(roy.content[0].text).created, 3);
+});
