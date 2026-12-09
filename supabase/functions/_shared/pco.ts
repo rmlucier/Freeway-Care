@@ -35,25 +35,22 @@ function rel(item: Item, key: string): { id: string; type: string }[] {
   return !d ? [] : Array.isArray(d) ? d : [d];
 }
 
-/** Pull every person (all pages) from PCO People. */
-export async function fetchPco(creds: PcoCreds, fetchFn: FetchFn = fetch) {
+/** Fetch one page of PCO People (with phones, emails, households). Waits out PCO rate limits. */
+export async function fetchPcoPage(url: string, creds: PcoCreds, fetchFn: FetchFn = fetch) {
   const auth = "Basic " + btoa(`${creds.appId}:${creds.secret}`);
-  const people: Item[] = [];
-  const included = new Map<string, Item>();
-  let url: string | undefined = BASE;
-  for (let page = 0; url && page < 200; page++) {
+  for (let attempt = 0; attempt < 5; attempt++) {
     const res = await fetchFn(url, { headers: { authorization: auth, accept: "application/json" } });
     if (res.status === 429) {   // PCO rate limit: wait and retry the same page
-      await new Promise((r) => setTimeout(r, 1000 * Number(res.headers.get("retry-after") ?? 20)));
-      page--; continue;
+      await new Promise((r) => setTimeout(r, 1000 * Math.min(20, Number(res.headers.get("retry-after") ?? 20))));
+      continue;
     }
     if (!res.ok) throw new Error(`PCO ${res.status}: ${(await res.text()).slice(0, 200)}`);
     const body = await res.json() as JsonApi;
-    people.push(...body.data);
+    const included = new Map<string, Item>();
     for (const i of body.included ?? []) included.set(`${i.type}:${i.id}`, i);
-    url = body.links?.next;
+    return { people: body.data, included, next: body.links?.next ?? null };
   }
-  return { people, included };
+  throw new Error("PCO rate limit: gave up after 5 tries");
 }
 
 function toVals(p: Item, included: Map<string, Item>): { vals: Vals; household: Item | null; inactive: boolean; membership: string } {
@@ -83,115 +80,154 @@ function toVals(p: Item, included: Map<string, Item>): { vals: Vals; household: 
   };
 }
 
-export async function syncPco(sql: Sql, churchId: string, creds: PcoCreds, fetchFn: FetchFn = fetch): Promise<SyncResult> {
-  const [run] = await sql`insert into pco_sync_runs (church_id) values (${churchId}) returning id`;
-  const r: SyncResult = { seen: 0, created: 0, updated: 0, skipped: 0, conflicts: 0 };
+export interface SyncOptions { budgetMs?: number; maxPages?: number }
+export interface SyncChunk extends SyncResult { run_id: string; done: boolean; busy?: boolean; pages: number }
+
+/**
+ * Sync in chunks so a big directory never hits the Edge Function time limit.
+ * Each call resumes the open run (or starts one), works PCO pages until the time budget is used,
+ * saves counts + position after every page, and returns. Call again until done = true.
+ */
+export async function syncPco(sql: Sql, churchId: string, creds: PcoCreds, fetchFn: FetchFn = fetch, opts: SyncOptions = {}): Promise<SyncChunk> {
+  const budgetMs = opts.budgetMs ?? 45_000;
+  const t0 = Date.now();
+
+  // Close runs nobody can finish: no progress for a day, or lost their position.
+  await sql`update pco_sync_runs set finished_at = now(), ok = false, error = 'Stopped before finishing; a new sync starts fresh.'
+            where church_id = ${churchId} and finished_at is null and (lease_until is null or lease_until < now())
+              and (next_url is null or coalesce(progress_at, started_at) < now() - interval '24 hours')`;
+  const [busy] = await sql`select id from pco_sync_runs where church_id = ${churchId} and finished_at is null and lease_until > now() limit 1`;
+  if (busy) return { run_id: busy.id, done: false, busy: true, pages: 0, seen: 0, created: 0, updated: 0, skipped: 0, conflicts: 0 };
+
+  const leaseSecs = Math.ceil(budgetMs / 1000) + 60;
+  let [run] = await sql`
+    update pco_sync_runs set lease_until = now() + make_interval(secs => ${leaseSecs})
+    where id = (select id from pco_sync_runs where church_id = ${churchId} and finished_at is null
+                  and (lease_until is null or lease_until < now()) order by started_at desc limit 1 for update skip locked)
+    returning *`;
+  if (!run) {
+    [run] = await sql`insert into pco_sync_runs (church_id, next_url, progress_at, lease_until)
+                      values (${churchId}, ${BASE}, now(), now() + make_interval(secs => ${leaseSecs})) returning *`;
+  }
+  const r: SyncResult = { seen: run.seen, created: run.created, updated: run.updated, skipped: run.skipped, conflicts: run.conflicts };
+  let url: string | null = run.next_url;
+  let pages: number = run.pages;
+  let chunkPages = 0;
   try {
-    const { people, included } = await fetchPco(creds, fetchFn);
     const allow = new Set((await sql`select pco_id from pco_import_allowlist where church_id = ${churchId}`).map((x) => x.pco_id));
     const pastors = await sql`select id, gender from pastors where church_id = ${churchId} and active and role in ('admin','pastor') order by created_at`;
 
-    for (const p of people) {
-      r.seen++;
-      if (allow.size && !allow.has(p.id)) { r.skipped++; continue; }
-      const { vals, household, inactive, membership } = toVals(p, included);
-      if (!vals.first_name) { r.skipped++; continue; }
+    while (url && Date.now() - t0 < budgetMs && (opts.maxPages === undefined || chunkPages < opts.maxPages)) {
+      const { people, included, next } = await fetchPcoPage(url, creds, fetchFn);
+      for (const p of people) {
+        r.seen++;
+        if (allow.size && !allow.has(p.id)) { r.skipped++; continue; }
+        const { vals, household, inactive, membership } = toVals(p, included);
+        if (!vals.first_name) { r.skipped++; continue; }
 
-      await sql.begin(async (tx) => {
-        // household (PCO-owned)
-        let householdId: string | null = null;
-        if (household) {
-          const [h] = await tx`
-            insert into households (church_id, name, pco_household_id) values (${churchId}, ${String(household.attributes.name ?? "Household")}, ${household.id})
-            on conflict (church_id, pco_household_id) do update set name = excluded.name
-            returning id`;
-          householdId = h.id;
-        }
+        await sql.begin(async (tx) => {
+          // household (PCO-owned)
+          let householdId: string | null = null;
+          if (household) {
+            const [h] = await tx`
+              insert into households (church_id, name, pco_household_id) values (${churchId}, ${String(household.attributes.name ?? "Household")}, ${household.id})
+              on conflict (church_id, pco_household_id) do update set name = excluded.name
+              returning id`;
+            householdId = h.id;
+          }
 
-        let [cur] = await tx`select * from people where church_id = ${churchId} and pco_id = ${p.id}`;
-        if (!cur && vals.phone_e164) {   // link a person entered by hand before PCO knew about them
-          [cur] = await tx`select * from people where church_id = ${churchId} and pco_id is null and phone_e164 = ${vals.phone_e164}`;
-          if (cur) await tx`update people set pco_id = ${p.id} where id = ${cur.id}`;
-        }
+          let [cur] = await tx`select * from people where church_id = ${churchId} and pco_id = ${p.id}`;
+          if (!cur && vals.phone_e164) {   // link a person entered by hand before PCO knew about them
+            [cur] = await tx`select * from people where church_id = ${churchId} and pco_id is null and phone_e164 = ${vals.phone_e164}`;
+            if (cur) await tx`update people set pco_id = ${p.id} where id = ${cur.id}`;
+          }
 
-        if (!cur) {
-          const assigned = pastors.find((x) => x.gender === vals.gender)?.id ?? null;
-          const status = /member/i.test(membership) ? "member" : "guest";
-          // A phone already used by someone else can't be inserted; keep the person, drop the phone, flag it.
-          const clash = vals.phone_e164
-            ? (await tx`select 1 from people where church_id = ${churchId} and phone_e164 = ${vals.phone_e164}`).length > 0 : false;
-          const [ins] = await tx`
-            insert into people (church_id, household_id, pco_id, first_name, last_name, nickname, gender, birthdate,
-                                phone_e164, email, photo_url, status, assigned_pastor, pco_values, first_visit_on)
-            values (${churchId}, ${householdId}, ${p.id}, ${vals.first_name}, ${vals.last_name}, ${vals.nickname}, ${vals.gender},
-                    ${vals.birthdate}, ${clash ? null : vals.phone_e164}, ${vals.email}, ${vals.photo_url}, ${status},
-                    ${assigned}, ${tx.json(vals as unknown as Record<string, string>)}, ${status === "guest" ? String(p.attributes.created_at ?? "").slice(0, 10) || null : null})
-            returning id`;
-          if (clash) {
+          if (!cur && inactive) { r.skipped++; return; }   // never import people PCO already marks inactive
+          if (!cur) {
+            const assigned = pastors.find((x) => x.gender === vals.gender)?.id ?? null;
+            const status = /member/i.test(membership) ? "member" : "guest";
+            // A phone already used by someone else can't be inserted; keep the person, drop the phone, flag it.
+            const clash = vals.phone_e164
+              ? (await tx`select 1 from people where church_id = ${churchId} and phone_e164 = ${vals.phone_e164}`).length > 0 : false;
+            const [ins] = await tx`
+              insert into people (church_id, household_id, pco_id, first_name, last_name, nickname, gender, birthdate,
+                                  phone_e164, email, photo_url, status, assigned_pastor, pco_values, first_visit_on)
+              values (${churchId}, ${householdId}, ${p.id}, ${vals.first_name}, ${vals.last_name}, ${vals.nickname}, ${vals.gender},
+                      ${vals.birthdate}, ${clash ? null : vals.phone_e164}, ${vals.email}, ${vals.photo_url}, ${status},
+                      ${assigned}, ${tx.json(vals as unknown as Record<string, string>)}, ${status === "guest" ? String(p.attributes.created_at ?? "").slice(0, 10) || null : null})
+              returning id`;
+            if (clash) {
+              await tx`insert into pco_conflicts (church_id, person_id, field, app_value, pco_value, note)
+                       values (${churchId}, ${ins.id}, 'phone_e164', null, ${vals.phone_e164}, 'Another person already has this phone number')
+                       on conflict do nothing`;
+              r.conflicts++;
+            }
+            r.created++;
+            return;
+          }
+
+          const last = (cur.pco_values ?? {}) as Partial<Vals>;
+          const set: Record<string, unknown> = {};
+          const snapshot: Partial<Vals> = { ...last };
+          for (const f of SYNCED_FIELDS) {
+            const incoming = vals[f];
+            const app = cur[f] instanceof Date ? (cur[f] as Date).toISOString().slice(0, 10) : (cur[f] ?? null);
+            if (f in last && incoming === last[f]) continue;          // PCO unchanged → pastor's value stands
+            snapshot[f] = incoming;
+            if (app === incoming) continue;                          // already the same
+            const pastorEdited = f in last ? app !== last[f] : app !== null;
+            if (!pastorEdited) {
+              set[f] = incoming;
+            } else {
+              const ins = await tx`
+                insert into pco_conflicts (church_id, person_id, field, app_value, pco_value)
+                values (${churchId}, ${cur.id}, ${f}, ${app === null ? null : String(app)}, ${incoming})
+                on conflict (person_id, field) where resolved_at is null
+                do update set pco_value = excluded.pco_value, detected_at = now()
+                returning (xmax = 0) as inserted`;
+              if (ins[0]?.inserted) r.conflicts++;
+            }
+          }
+          if (householdId && householdId !== cur.household_id) set.household_id = householdId;
+          if (inactive && !cur.pco_values?.inactive) {
             await tx`insert into pco_conflicts (church_id, person_id, field, app_value, pco_value, note)
-                     values (${churchId}, ${ins.id}, 'phone_e164', null, ${vals.phone_e164}, 'Another person already has this phone number')
+                     values (${churchId}, ${cur.id}, 'pco_status', ${cur.status}, 'inactive', 'Marked inactive in PCO. Decide whether to change their status here.')
                      on conflict do nothing`;
             r.conflicts++;
           }
-          r.created++;
-          return;
-        }
-
-        const last = (cur.pco_values ?? {}) as Partial<Vals>;
-        const set: Record<string, unknown> = {};
-        const snapshot: Partial<Vals> = { ...last };
-        for (const f of SYNCED_FIELDS) {
-          const incoming = vals[f];
-          const app = cur[f] instanceof Date ? (cur[f] as Date).toISOString().slice(0, 10) : (cur[f] ?? null);
-          if (f in last && incoming === last[f]) continue;          // PCO unchanged → pastor's value stands
-          snapshot[f] = incoming;
-          if (app === incoming) continue;                          // already the same
-          const pastorEdited = f in last ? app !== last[f] : app !== null;
-          if (!pastorEdited) {
-            set[f] = incoming;
-          } else {
-            const ins = await tx`
-              insert into pco_conflicts (church_id, person_id, field, app_value, pco_value)
-              values (${churchId}, ${cur.id}, ${f}, ${app === null ? null : String(app)}, ${incoming})
-              on conflict (person_id, field) where resolved_at is null
-              do update set pco_value = excluded.pco_value, detected_at = now()
-              returning (xmax = 0) as inserted`;
-            if (ins[0]?.inserted) r.conflicts++;
+          if ("phone_e164" in set && set.phone_e164) {
+            const clash = (await tx`select 1 from people where church_id = ${churchId} and phone_e164 = ${String(set.phone_e164)} and id <> ${cur.id}`).length > 0;
+            if (clash) {
+              delete set.phone_e164;
+              await tx`insert into pco_conflicts (church_id, person_id, field, app_value, pco_value, note)
+                       values (${churchId}, ${cur.id}, 'phone_e164', ${cur.phone_e164}, ${vals.phone_e164}, 'Another person already has this phone number')
+                       on conflict do nothing`;
+              r.conflicts++;
+            }
           }
-        }
-        if (householdId && householdId !== cur.household_id) set.household_id = householdId;
-        if (inactive && !cur.pco_values?.inactive) {
-          await tx`insert into pco_conflicts (church_id, person_id, field, app_value, pco_value, note)
-                   values (${churchId}, ${cur.id}, 'pco_status', ${cur.status}, 'inactive', 'Marked inactive in PCO. Decide whether to change their status here.')
-                   on conflict do nothing`;
-          r.conflicts++;
-        }
-        if ("phone_e164" in set && set.phone_e164) {
-          const clash = (await tx`select 1 from people where church_id = ${churchId} and phone_e164 = ${String(set.phone_e164)} and id <> ${cur.id}`).length > 0;
-          if (clash) {
-            delete set.phone_e164;
-            await tx`insert into pco_conflicts (church_id, person_id, field, app_value, pco_value, note)
-                     values (${churchId}, ${cur.id}, 'phone_e164', ${cur.phone_e164}, ${vals.phone_e164}, 'Another person already has this phone number')
-                     on conflict do nothing`;
-            r.conflicts++;
+          const newSnap = { ...snapshot, inactive };
+          const changed = Object.keys(set).length > 0;
+          if (changed || JSON.stringify(newSnap) !== JSON.stringify(cur.pco_values ?? {})) {
+            // deno-lint-ignore no-explicit-any
+            const row: Record<string, any> = { ...set, pco_values: tx.json(newSnap as unknown as Record<string, string>) };
+            await tx`update people set ${tx(row)} where id = ${cur.id}`;
           }
-        }
-        const newSnap = { ...snapshot, inactive };
-        const changed = Object.keys(set).length > 0;
-        if (changed || JSON.stringify(newSnap) !== JSON.stringify(cur.pco_values ?? {})) {
-          // deno-lint-ignore no-explicit-any
-          const row: Record<string, any> = { ...set, pco_values: tx.json(newSnap as unknown as Record<string, string>) };
-          await tx`update people set ${tx(row)} where id = ${cur.id}`;
-        }
-        if (changed) r.updated++;
-      });
+          if (changed) r.updated++;
+        });
+      }
+      url = next; pages++; chunkPages++;
+      await sql`update pco_sync_runs set next_url = ${url}, pages = ${pages}, progress_at = now(), seen = ${r.seen}, created = ${r.created},
+                updated = ${r.updated}, skipped = ${r.skipped}, conflicts = ${r.conflicts} where id = ${run.id}`;
     }
-    await sql`update pco_sync_runs set finished_at = now(), ok = true, seen = ${r.seen}, created = ${r.created},
-              updated = ${r.updated}, skipped = ${r.skipped}, conflicts = ${r.conflicts} where id = ${run.id}`;
-    await sql`update churches set pco_last_sync_at = now() where id = ${churchId}`;
-    return r;
+    if (!url) {
+      await sql`update pco_sync_runs set finished_at = now(), ok = true, lease_until = null where id = ${run.id}`;
+      await sql`update churches set pco_last_sync_at = now() where id = ${churchId}`;
+    } else {
+      await sql`update pco_sync_runs set lease_until = null where id = ${run.id}`;
+    }
+    return { ...r, run_id: run.id, done: !url, pages };
   } catch (e) {
-    await sql`update pco_sync_runs set finished_at = now(), ok = false, error = ${String((e as Error).message).slice(0, 500)} where id = ${run.id}`;
+    await sql`update pco_sync_runs set finished_at = now(), ok = false, lease_until = null, error = ${String((e as Error).message).slice(0, 500)} where id = ${run.id}`;
     throw e;
   }
 }
