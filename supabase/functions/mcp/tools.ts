@@ -43,6 +43,7 @@ function oneOf<T extends string>(a: Args, k: string, allowed: readonly T[], requ
 }
 function bool(a: Args, k: string): boolean { return a[k] === true; }
 
+const PRAYER_CATEGORIES = ["health", "work", "family", "finances", "faith", "relationships", "grief", "other"] as const;
 const P = { type: "string", description: "Person's name (\"Dave Demo\", \"Dave\") or id" };
 const obj = (props: Record<string, unknown>, required: string[] = []) =>
   ({ type: "object", properties: props, required, additionalProperties: false });
@@ -366,6 +367,7 @@ const writeTools: Tool[] = [
       person: P, request: { type: "string" }, outcome: { type: "string" },
       check_back_on: { type: "string", description: "YYYY-MM-DD" },
       cadence: { type: "string", enum: ["once", "weekly", "monthly"] },
+      category: { type: "string", enum: [...PRAYER_CATEGORIES], description: "Theme, counted church-wide without names (Wednesday summary)" },
     }, ["person", "request"]),
     run: async (tx, a) => {
       const p = await person(tx, str(a, "person"));
@@ -373,7 +375,9 @@ const writeTools: Tool[] = [
         insert into prayer_requests (person_id, author_pastor, request, outcome, check_back_on, cadence)
         values (${p.id}, auth.uid(), ${str(a, "request")}, ${str(a, "outcome", false)}, ${date(a, "check_back_on")},
                 ${oneOf(a, "cadence", ["once", "weekly", "monthly"], false) ?? "once"})
-        returning id`;
+        returning id, church_id`;
+      const cat = oneOf(a, "category", PRAYER_CATEGORIES, false);
+      if (cat) await tx`insert into prayer_categories (prayer_request_id, church_id, category) values (${r.id}, ${r.church_id}, ${cat})`;
       return { added: r.id, person: p.name };
     },
   },
@@ -876,6 +880,39 @@ const batchTools: Tool[] = [
   },
 ];
 
+// ── Wednesday summary (§12). Claude writes it from the data; the app shows the latest. ──
+const summaryTools: Tool[] = [
+  {
+    name: "get_summary_data",
+    description: "Data for the Wednesday summary: waiting > 24h, past rhythm (names only), answered prayers (yours, testimony-ok flagged), overdue promises, next 14 days of birthdays/anniversaries/death anniversaries, guests and their 6-week status, path stage changes, church prayer themes (categories only). scope 'church' (admin) returns one block per pastor; answered prayers stay with their author. Write the summary in plain words, then save_summary.",
+    inputSchema: obj({ scope: { type: "string", enum: ["me", "church"] } }),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a, c) => {
+      if ((oneOf(a, "scope", ["me", "church"], false) ?? "me") === "me") return (await tx`select weekly_summary_data() as d`)[0].d;
+      if (c.role !== "admin") throw new ToolError("The church-wide summary is for the admin pastor.");
+      const ps = await tx`select id from pastors where church_id = my_church_id() and role in ('admin','pastor') order by name`;
+      const out = [];
+      for (const p of ps) out.push((await tx`select weekly_summary_data(${p.id}::uuid) as d`)[0].d);
+      return { pastors: out };
+    },
+  },
+  {
+    name: "save_summary",
+    description: "Save this week's summary (markdown) so it shows in the app. combined=true (admin) saves the church-wide one both pastors see. Never include prayer details, pressure points, or private notes in the combined summary.",
+    inputSchema: obj({ body_md: { type: "string" }, combined: { type: "boolean" } }, ["body_md"]),
+    run: async (tx, a, c) => {
+      const combined = bool(a, "combined");
+      if (combined && c.role !== "admin") throw new ToolError("The combined summary is for the admin pastor.");
+      const [r] = await tx`
+        insert into weekly_summaries (church_id, pastor_id, week_of, body_md)
+        values (my_church_id(), ${combined ? null : c.pastorId}, date_trunc('week', current_date)::date, ${str(a, "body_md")})
+        on conflict (church_id, pastor_id, week_of) do update set body_md = excluded.body_md, created_at = now()
+        returning id, week_of`;
+      return r;
+    },
+  },
+];
+
 // ── Rest (§13a.3): no picks, no notifications on a day off or vacation. ──
 const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
 const restTools: Tool[] = [
@@ -916,4 +953,4 @@ const restTools: Tool[] = [
   },
 ];
 
-export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools];
+export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools];

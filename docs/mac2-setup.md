@@ -50,4 +50,5 @@ Connectors: Freeway Care (a token for each pastor's task) and Block Scheduling. 
 **7:15 backup check**
 > Read Backups/freeway-care/status/health.txt. If it doesn't start with OK, tell me exactly what it says and what to do. If it's OK, say nothing.
 
-**Wednesday 6:00 summary** (step 15 adds the tool; until then skip)
+**Wednesday 6:00 summary (one task per pastor; Roy's also writes the church one)**
+> Use Freeway Care. Call get_summary_data and write my Wednesday summary in plain words, short sections, names only for people past their rhythm. Flag answered prayers that are OK to share. Save it with save_summary. (Roy only:) Then call get_summary_data with scope church and save a combined summary with combined=true. No prayer details, pressure points or private notes in the combined one.

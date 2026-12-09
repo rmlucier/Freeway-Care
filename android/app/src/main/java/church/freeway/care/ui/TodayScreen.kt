@@ -31,7 +31,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
 @Composable
-fun TodayScreen(onOpenPerson: (String) -> Unit, onNote: (String) -> Unit) {
+fun TodayScreen(onOpenPerson: (String) -> Unit, onNote: (String) -> Unit, onSummary: (() -> Unit)? = null) {
     val ctx = LocalContext.current
     val repo = remember { Repo(ctx) }
     val scope = rememberCoroutineScope()
@@ -42,6 +42,8 @@ fun TodayScreen(onOpenPerson: (String) -> Unit, onNote: (String) -> Unit) {
         runCatching { repo.today() }.onSuccess { items = it; error = null }.onFailure { error = "Couldn't load Today. Pull again when you have signal." }
     }
     val list = items
+    Column {
+    if (onSummary != null) TextButton(onClick = onSummary, modifier = Modifier.padding(start = 8.dp)) { Text("This week's summary") }
     when {
         error != null && list == null -> Centered { Text(error!!); TextButton(onClick = { reload++ }) { Text("Try again") } }
         list == null -> Centered { Text("Loading…") }
@@ -54,6 +56,7 @@ fun TodayScreen(onOpenPerson: (String) -> Unit, onNote: (String) -> Unit) {
             if (today.isNotEmpty()) item { SectionTitle("Today") }
             items(today, key = { "t" + it.s("person_id") }) { TodayCard(it, pinned = false, repo, onOpenPerson, onNote) { reload++ } }
         }
+    }
     }
 }
 
