@@ -1,7 +1,7 @@
 // PCO sync tests against LOCAL Supabase with a fake Planning Center. Run: ops/test-mcp.sh
 import postgres from "npm:postgres@3.4.7";
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { syncCheckIns, syncPco, type FetchFn } from "./pco.ts";
+import { syncCheckIns, syncGroups, syncPco, type FetchFn } from "./pco.ts";
 import { makeHandler, sha256Hex } from "../mcp/server.ts";
 
 const DB = Deno.env.get("LOCAL_DB_URL") ?? "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
@@ -16,7 +16,25 @@ const creds = { appId: "fake", secret: "fake" };
 type P = { id: string; first: string; last: string; gender: string; birthdate?: string; phone?: string; email?: string; hh?: string; membership?: string; status?: string };
 let pco: P[] = [];
 let checkIns: { id: string; person: string; at: string }[] = [];
+const ok = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
+let groupMembers: Record<string, string[]> = {};
 const fake: FetchFn = (url) => {
+  if (url.includes("/groups/v2/groups/")) {
+    const gid = url.split("/groups/v2/groups/")[1].split("/")[0];
+    return ok({ data: (groupMembers[gid] ?? []).map((pid, i) => ({ id: `M${gid}${i}`, type: "Membership",
+      attributes: { role: i === 0 ? "leader" : "member", joined_at: "2026-01-04T00:00:00Z" },
+      relationships: { person: { data: { id: pid, type: "Person" } } } })), links: {} });
+  }
+  if (url.includes("/groups/v2/groups")) {
+    return ok({ data: [{ id: "G1", type: "Group", attributes: { name: "Men's Breakfast", archived_at: null } },
+                       { id: "G9", type: "Group", attributes: { name: "Old Group", archived_at: "2025-01-01T00:00:00Z" } }], links: {} });
+  }
+  if (url.includes("/services/v2/teams/")) {
+    return ok({ data: (groupMembers.TEAM ?? []).map((pid) => ({ id: pid, type: "Person", attributes: {} })), links: {} });
+  }
+  if (url.includes("/services/v2/teams")) {
+    return ok({ data: [{ id: "S1", type: "Team", attributes: { name: "Greeters", archived_at: null } }], links: {} });
+  }
   if (url.includes("/check_ins/")) {
     const data = checkIns.map((c) => ({ id: c.id, type: "CheckIn", attributes: { created_at: c.at, kind: "Regular" },
       relationships: { person: { data: { id: c.person, type: "Person" } } } }));
@@ -39,6 +57,8 @@ const fake: FetchFn = (url) => {
 async function person(pcoId: string) { return (await sql`select * from people where pco_id = ${pcoId}`)[0]; }
 
 Deno.test.beforeEach(async () => {
+  groupMembers = {};
+  await sql`delete from groups where pco_group_id in ('G1','G9','svc:S1')`;
   checkIns = [];
   await sql`delete from attendance where person_id in (select id from people where pco_id like 'T%')`;
   await sql`update churches set pco_checkins_synced_to = null`;
@@ -244,6 +264,25 @@ Deno.test("connector: mark_attended, suggest_care_pool, add_to_care_pool", async
   assert(!(await call("add_to_care_pool", { people: ["Beth Alpha"], confirmed: true })).err);
   assertEquals(await inPool("T2"), true);
   assertEquals((await person("T2")).status, "guest", "status untouched");
+});
+
+Deno.test("groups and serve teams sync from PCO and put members in the care pool", async () => {
+  await syncPco(sql, CH, creds, fake);
+  await sql`update people set first_visit_on = '2019-01-01' where pco_id in ('T1','T2','T3')`;
+  const pool = async (id: string) => (await sql`select in_care_pool(p) as v from people p where pco_id = ${id}`)[0].v;
+  assertEquals(await pool("T3"), false);
+  groupMembers = { G1: ["T1", "T3", "NOPE"], TEAM: ["T2"] };
+  const r = await syncGroups(sql, CH, creds, fake);
+  assertEquals([r.groups, r.teams, r.memberships, r.unknown_people], [1, 1, 3, 1]);
+  const [g] = await sql`select kind, leader_person_id from groups where pco_group_id = 'G1'`;
+  assertEquals(g.kind, "mens");
+  assertEquals(g.leader_person_id, (await person("T1")).id);
+  assertEquals((await sql`select kind from groups where pco_group_id = 'svc:S1'`)[0].kind, "serve_team");
+  assertEquals([await pool("T1"), await pool("T2"), await pool("T3")], [true, true, true]);
+  // T3 leaves the group in PCO → removed on next sync, and out of the pool again
+  groupMembers = { G1: ["T1"], TEAM: ["T2"] };
+  assertEquals((await syncGroups(sql, CH, creds, fake)).removed, 1);
+  assertEquals(await pool("T3"), false);
 });
 
 Deno.test("connector: pco_sync is admin-only", async () => {
