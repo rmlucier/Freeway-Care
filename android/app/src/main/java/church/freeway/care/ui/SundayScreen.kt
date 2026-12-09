@@ -33,7 +33,7 @@ import java.time.temporal.TemporalAdjusters
 
 /** "Who was here?" Staff and pastors tick adults present on Sunday. Kids come from PCO check-ins. */
 @Composable
-fun SundayScreen(isStaff: Boolean) {
+fun SundayScreen(isStaff: Boolean, onCheckin: (() -> Unit)? = null) {
     val ctx = LocalContext.current
     val repo = remember { Repo(ctx) }
     val scope = rememberCoroutineScope()
@@ -46,6 +46,8 @@ fun SundayScreen(isStaff: Boolean) {
     LaunchedEffect(Unit) { already = runCatching { repo.attendedOn(sunday) }.getOrDefault(emptySet()) }
     val shown = people.filter { q.isBlank() || it.displayName.contains(q.trim(), ignoreCase = true) }
     Column {
+        if (!isStaff && onCheckin != null) androidx.compose.material3.OutlinedButton(onClick = onCheckin,
+            modifier = Modifier.padding(start = 16.dp, top = 8.dp)) { Text("Who did you talk with today?") }
         Text("Who was here on $sunday?", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp))
         OutlinedTextField(q, { q = it }, label = { Text("Search") }, singleLine = true,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp))

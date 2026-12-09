@@ -27,6 +27,16 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import church.freeway.care.capture.Capture
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import church.freeway.care.app
+import church.freeway.care.data.s
+import io.github.jan.supabase.auth.auth
+import io.github.jan.supabase.postgrest.from
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.time.LocalDate
 
 /** Phone setup for background capture, plus sign-out. Each switch explains exactly what is kept. */
 @Composable
@@ -50,6 +60,11 @@ fun SetupScreen(isStaff: Boolean, onSignOut: () -> Unit) {
                 contactsOn) { perms.launch(Manifest.permission.READ_CONTACTS) }
             Text("Texts you send straight from Messages aren't seen. Tap Replied ✓ on a waiting card to clear it.",
                 modifier = Modifier.padding(16.dp))
+            if (android.os.Build.VERSION.SDK_INT >= 33) Item("Reminders",
+                "7am Today list, a nudge when someone has waited 20 hours, promises due, Sunday 1pm check-in. Nothing else, no badges.",
+                Capture.granted(ctx, Manifest.permission.POST_NOTIFICATIONS).also { tick }) { perms.launch(Manifest.permission.POST_NOTIFICATIONS) }
+            HorizontalDivider()
+            RestSettings()
             HorizontalDivider()
         }
         TextButton(onClick = onSignOut, modifier = Modifier.padding(16.dp)) { Text("Sign out (wipes this phone's copy)") }
@@ -74,4 +89,73 @@ fun ShareScreen(onDone: () -> Unit) {
             onDone()
         }
     })
+}
+
+/** Rest (§13a.3): weekly day off + time off. No picks or notifications then. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun RestSettings() {
+    val ctx = LocalContext.current
+    val sb = ctx.app.supabase
+    val scope = rememberCoroutineScope()
+    var reload by remember { mutableIntStateOf(0) }
+    var rows by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
+    var startPick by remember { mutableStateOf<LocalDate?>(null) }
+    LaunchedEffect(reload) {
+        val me = sb.auth.currentUserOrNull()?.id ?: return@LaunchedEffect
+        rows = runCatching { sb.from("pastor_rest").select { filter { eq("pastor_id", me) } }.decodeList<JsonObject>() }.getOrDefault(emptyList())
+    }
+    val dayOff = rows.firstOrNull { it.s("weekday") != null }?.s("weekday")?.toIntOrNull()
+    val days = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+    SectionTitle("Rest")
+    Text("Day off", modifier = Modifier.padding(horizontal = 16.dp))
+    androidx.compose.foundation.layout.FlowRow(Modifier.padding(horizontal = 12.dp)) {
+        (listOf<Int?>(null) + (0..6)).forEach { d ->
+            androidx.compose.material3.FilterChip(selected = dayOff == d, label = { Text(d?.let { days[it] } ?: "None") },
+                modifier = Modifier.padding(4.dp),
+                onClick = {
+                    scope.launch {
+                        val me = sb.auth.currentUserOrNull()?.id ?: return@launch
+                        runCatching {
+                            rows.filter { it.s("weekday") != null }.forEach { r -> sb.from("pastor_rest").delete { filter { eq("id", r.s("id")!!) } } }
+                            if (d != null) sb.from("pastor_rest").insert(buildJsonObject {
+                                put("pastor_id", me); put("weekday", d); put("church_id", rows.firstOrNull()?.s("church_id") ?: myChurch(ctx))
+                            })
+                        }
+                        reload++
+                    }
+                })
+        }
+    }
+    val today = LocalDate.now().toString()
+    rows.filter { it.s("starts_on") != null && (it.s("ends_on") ?: "") >= today }.forEach { r ->
+        ListItem(headlineContent = { Text("Off ${r.s("starts_on")} to ${r.s("ends_on")}") },
+            supportingContent = { r.s("note")?.let { Text(it) } },
+            trailingContent = { TextButton(onClick = { scope.launch { runCatching { sb.from("pastor_rest").delete { filter { eq("id", r.s("id")!!) } } }; reload++ } }) { Text("Remove") } })
+    }
+    TextButton(modifier = Modifier.padding(horizontal = 8.dp), onClick = {
+        val now = LocalDate.now()
+        android.app.DatePickerDialog(ctx, { _, y, m, d ->
+            val start = LocalDate.of(y, m + 1, d)
+            android.app.DatePickerDialog(ctx, { _, y2, m2, d2 ->
+                val end = LocalDate.of(y2, m2 + 1, d2)
+                if (!end.isBefore(start)) scope.launch {
+                    val me = sb.auth.currentUserOrNull()?.id ?: return@launch
+                    runCatching {
+                        sb.from("pastor_rest").insert(buildJsonObject {
+                            put("pastor_id", me); put("starts_on", start.toString()); put("ends_on", end.toString())
+                            put("church_id", myChurch(ctx))
+                        })
+                    }
+                    reload++
+                }
+            }, start.year, start.monthValue - 1, start.dayOfMonth).apply { setTitle("Last day off") }.show()
+        }, now.year, now.monthValue - 1, now.dayOfMonth).apply { setTitle("First day off") }.show()
+    }) { Text("+ Add time off") }
+}
+
+private suspend fun myChurch(ctx: android.content.Context): String? {
+    val sb = ctx.app.supabase
+    val me = sb.auth.currentUserOrNull()?.id ?: return null
+    return sb.from("pastors").select { filter { eq("id", me) } }.decodeList<JsonObject>().firstOrNull()?.s("church_id")
 }

@@ -112,6 +112,7 @@ private val TOP_ROUTES = listOf("today", "people", "prayer", "promises", "sunday
 object LaunchRequest {
     val openNote = kotlinx.coroutines.flow.MutableStateFlow(false)
     val share = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val route = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -125,6 +126,13 @@ fun HomeScreen() {
     LaunchedEffect(Unit) { SyncScheduler.syncNow(app); role = runCatching { repo.myRole() }.getOrNull() ?: "pastor" }
     val openNote by LaunchRequest.openNote.collectAsState()
     LaunchedEffect(openNote) { if (openNote) { LaunchRequest.openNote.value = false; nav.navigate("note?source=widget") } }
+    val openRoute by LaunchRequest.route.collectAsState()
+    LaunchedEffect(openRoute, role) {
+        val r = openRoute ?: return@LaunchedEffect
+        if (role == null) return@LaunchedEffect
+        LaunchRequest.route.value = null
+        nav.navigate(if (r.startsWith("person:")) "person/${r.removePrefix("person:")}" else r)
+    }
     val share by LaunchRequest.share.collectAsState()
     LaunchedEffect(share, role) { if (share && role != null && role != "staff") { LaunchRequest.share.value = false; nav.navigate("share") } }
     val staff = role == "staff"
@@ -136,7 +144,7 @@ fun HomeScreen() {
                 route.startsWith("person") -> "Person"; route.startsWith("note") -> "Quick note"
                 route == "people" -> "People"; route == "sunday" -> "Sunday"; route == "prayer" -> "Prayer"
                 route == "promises" -> "Promises"; route.startsWith("batch") -> "Batches"
-                route == "setup" -> "Setup"; route == "share" -> "Who was that with?"; else -> "Today" }) },
+                route == "setup" -> "Setup"; route == "checkin" -> "Sunday check-in"; route == "share" -> "Who was that with?"; else -> "Today" }) },
                 navigationIcon = { if (nav.previousBackStackEntry != null && route !in TOP_ROUTES) TextButton(onClick = { nav.popBackStack() }) { Text("Back") } },
                 actions = {
                     if (role == "admin" && !route.startsWith("batch")) TextButton(onClick = { nav.navigate("batches") }) { Text("Batches") }
@@ -163,7 +171,7 @@ fun HomeScreen() {
         androidx.navigation.compose.NavHost(nav, startDestination = if (staff) "sunday" else "today", modifier = Modifier.padding(pad)) {
             composable("today") { TodayScreen(onOpenPerson = { nav.navigate("person/$it") }, onNote = { nav.navigate("note?source=app&person=$it") }) }
             composable("people") { PeopleScreen(onOpenPerson = { nav.navigate("person/$it") }) }
-            composable("sunday") { SundayScreen(isStaff = staff) }
+            composable("sunday") { SundayScreen(isStaff = staff, onCheckin = { nav.navigate("checkin") }) }
             composable("prayer") { PrayerScreen(onOpenPerson = { nav.navigate("person/$it") }) }
             composable("setup") { SetupScreen(isStaff = staff, onSignOut = {
                 scope.launch {
@@ -172,6 +180,7 @@ fun HomeScreen() {
                     app.supabase.auth.signOut()
                 }
             }) }
+            composable("checkin") { CheckinScreen(onNote = { nav.navigate("note?source=app&person=$it") }) }
             composable("share") { ShareScreen(onDone = { nav.popBackStack() }) }
             composable("batches") { BatchesScreen(onOpen = { nav.navigate("batch/$it") }) }
             composable("batch/{id}") { e -> BatchScreen(e.arguments?.getString("id") ?: "") }
