@@ -25,13 +25,13 @@ jobs:
           else echo "go=true" >> "$GITHUB_OUTPUT"; fi
       - uses: supabase/setup-cli@v1
         if: steps.gate.outputs.go == 'true'
-        with: { version: latest }
+        with: { version: 3.5.0 }   # pinned: v3 changed db push to target local by default
       - name: Link project
         if: steps.gate.outputs.go == 'true'
         run: supabase link --project-ref "$SUPABASE_PROJECT_REF"
       - name: Apply pending migrations
         if: steps.gate.outputs.go == 'true'
-        run: supabase db push
+        run: supabase db push --remote --password "$SUPABASE_DB_PASSWORD"
       - name: Deploy Edge Functions
         if: steps.gate.outputs.go == 'true' && hashFiles('supabase/functions/*/index.ts') != ''
-        run: supabase functions deploy
+        run: supabase functions deploy --use-api
