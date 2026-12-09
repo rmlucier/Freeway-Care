@@ -138,30 +138,21 @@ export async function syncPco(sql: Sql, churchId: string, creds: PcoCreds, fetch
 
           let [cur] = await tx`select * from people where church_id = ${churchId} and pco_id = ${p.id}`;
           if (!cur && vals.phone_e164) {   // link a person entered by hand before PCO knew about them
-            [cur] = await tx`select * from people where church_id = ${churchId} and pco_id is null and phone_e164 = ${vals.phone_e164}`;
-            if (cur) await tx`update people set pco_id = ${p.id} where id = ${cur.id}`;
+            // Only when exactly one unlinked person has the number: families share phones.
+            const hits = await tx`select * from people where church_id = ${churchId} and pco_id is null and phone_e164 = ${vals.phone_e164} limit 2`;
+            if (hits.length === 1) { cur = hits[0]; await tx`update people set pco_id = ${p.id} where id = ${cur.id}`; }
           }
 
           if (!cur && inactive) { r.skipped++; return; }   // never import people PCO already marks inactive
           if (!cur) {
             const assigned = pastors.find((x) => x.gender === vals.gender)?.id ?? null;
             const status = /member/i.test(membership) ? "member" : "guest";
-            // A phone already used by someone else can't be inserted; keep the person, drop the phone, flag it.
-            const clash = vals.phone_e164
-              ? (await tx`select 1 from people where church_id = ${churchId} and phone_e164 = ${vals.phone_e164}`).length > 0 : false;
-            const [ins] = await tx`
+            await tx`
               insert into people (church_id, household_id, pco_id, first_name, last_name, nickname, gender, birthdate,
                                   phone_e164, email, photo_url, status, assigned_pastor, pco_values, first_visit_on)
               values (${churchId}, ${householdId}, ${p.id}, ${vals.first_name}, ${vals.last_name}, ${vals.nickname}, ${vals.gender},
-                      ${vals.birthdate}, ${clash ? null : vals.phone_e164}, ${vals.email}, ${vals.photo_url}, ${status},
-                      ${assigned}, ${tx.json(vals as unknown as Record<string, string>)}, ${status === "guest" ? String(p.attributes.created_at ?? "").slice(0, 10) || null : null})
-              returning id`;
-            if (clash) {
-              await tx`insert into pco_conflicts (church_id, person_id, field, app_value, pco_value, note)
-                       values (${churchId}, ${ins.id}, 'phone_e164', null, ${vals.phone_e164}, 'Another person already has this phone number')
-                       on conflict do nothing`;
-              r.conflicts++;
-            }
+                      ${vals.birthdate}, ${vals.phone_e164}, ${vals.email}, ${vals.photo_url}, ${status},
+                      ${assigned}, ${tx.json(vals as unknown as Record<string, string>)}, ${status === "guest" ? String(p.attributes.created_at ?? "").slice(0, 10) || null : null})`;
             r.created++;
             return;
           }
@@ -194,16 +185,6 @@ export async function syncPco(sql: Sql, churchId: string, creds: PcoCreds, fetch
                      values (${churchId}, ${cur.id}, 'pco_status', ${cur.status}, 'inactive', 'Marked inactive in PCO. Decide whether to change their status here.')
                      on conflict do nothing`;
             r.conflicts++;
-          }
-          if ("phone_e164" in set && set.phone_e164) {
-            const clash = (await tx`select 1 from people where church_id = ${churchId} and phone_e164 = ${String(set.phone_e164)} and id <> ${cur.id}`).length > 0;
-            if (clash) {
-              delete set.phone_e164;
-              await tx`insert into pco_conflicts (church_id, person_id, field, app_value, pco_value, note)
-                       values (${churchId}, ${cur.id}, 'phone_e164', ${cur.phone_e164}, ${vals.phone_e164}, 'Another person already has this phone number')
-                       on conflict do nothing`;
-              r.conflicts++;
-            }
           }
           const newSnap = { ...snapshot, inactive };
           const changed = Object.keys(set).length > 0;

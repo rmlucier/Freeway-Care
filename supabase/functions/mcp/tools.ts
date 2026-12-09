@@ -144,7 +144,7 @@ const readTools: Tool[] = [
   },
   {
     name: "list_candidates",
-    description: "People and their conversation status: last outbound/inbound, days since a real two-way conversation, waiting on a reply, open promises, birthdays in the next 14 days. Defaults to the pastor's own people. (Full rhythm engine and daily picks come in a later build step.)",
+    description: "People in the care pool and their conversation status: last outbound/inbound, days since a real two-way conversation, waiting on a reply, open promises, birthdays in the next 14 days. The care pool is people with a recent signal (attended in 8 weeks, contact in 90 days, new guest, needs care, or a pastor marked them regular/edges), not every PCO record. Defaults to the pastor's own people.",
     inputSchema: obj({ scope: { type: "string", enum: ["mine", "all"] }, limit: { type: "integer" } }),
     annotations: { readOnlyHint: true },
     run: async (tx, a, c) => {
@@ -157,7 +157,7 @@ const readTools: Tool[] = [
                  max(c.occurred_at) filter (where c.direction = 'in') as last_in,
                  p.birthdate
           from people p left join contact_events c on c.person_id = p.id
-          where not p.exclude_from_care and p.status not in ('moved','left','deceased')
+          where in_care_pool(p)
             and (not ${mine} or p.assigned_pastor = ${c.pastorId})
             and (p.birthdate is null or age_years(p.birthdate) >= 18)
           group by p.id
