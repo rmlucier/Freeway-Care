@@ -107,12 +107,12 @@ Deno.test("pilot allowlist imports only listed people", async () => {
   assertEquals(await person("T2"), undefined);
 });
 
-Deno.test("phone already used by someone else → person created without it, conflict flagged", async () => {
-  pco[2].phone = pco[0].phone;     // two PCO people share a phone
+Deno.test("family members can share a phone: both keep it, no conflict", async () => {
+  pco[1].phone = pco[0].phone;     // Beth listed with Adam's number
   const r = await syncPco(sql, CH, creds, fake);
-  assertEquals(r.created, 3);
-  assertEquals((await person("T3")).phone_e164, null);
-  assertEquals((await sql`select count(*)::int as n from pco_conflicts where field = 'phone_e164'`)[0].n, 1);
+  assertEquals([r.created, r.conflicts], [3, 0]);
+  assertEquals((await person("T2")).phone_e164, "+15175550201");
+  assertEquals((await person("T1")).phone_e164, "+15175550201");
 });
 
 Deno.test("inactive in PCO is flagged, status not changed", async () => {
@@ -171,6 +171,21 @@ Deno.test("people PCO already marks inactive are not imported", async () => {
   const r = await syncPco(sql, CH, creds, fake);
   assertEquals([r.created, r.skipped], [2, 1]);
   assertEquals(await person("T3"), undefined);
+});
+
+Deno.test("care pool: an old PCO record is out until there's a recent signal", async () => {
+  const [x] = await sql`insert into people (church_id, pco_id, first_name, status, first_visit_on)
+                        values (${CH}, 'TX1', 'Old', 'guest', '2019-05-05') returning id`;
+  const inPool = async () => (await sql`select in_care_pool(p) as v from people p where p.id = ${x.id}`)[0].v;
+  assertEquals(await inPool(), false, "card filled out years ago, nothing since");
+  await sql`insert into attendance (church_id, person_id, service_date) values (${CH}, ${x.id}, current_date - 7)`;
+  assertEquals(await inPool(), true, "came last Sunday");
+  await sql`delete from attendance where person_id = ${x.id}`;
+  await sql`update people set status = 'regular' where id = ${x.id}`;
+  assertEquals(await inPool(), true, "a pastor marked them regular");
+  await sql`update people set status = 'left' where id = ${x.id}`;
+  assertEquals(await inPool(), false);
+  await sql`delete from people where id = ${x.id}`;
 });
 
 Deno.test("connector: pco_sync is admin-only", async () => {
