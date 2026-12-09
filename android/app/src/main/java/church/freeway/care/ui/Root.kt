@@ -106,6 +106,8 @@ fun LockScreen(onUnlock: () -> Unit) {
     }
 }
 
+private val TOP_ROUTES = listOf("today", "people", "prayer", "promises", "sunday")
+
 /** Set by MainActivity when the home-screen widget opens the app straight to a quick note. */
 object LaunchRequest { val openNote = kotlinx.coroutines.flow.MutableStateFlow(false) }
 
@@ -127,8 +129,9 @@ fun HomeScreen() {
         topBar = {
             TopAppBar(title = { Text(when {
                 route.startsWith("person") -> "Person"; route.startsWith("note") -> "Quick note"
-                route == "people" -> "People"; route == "sunday" -> "Sunday"; else -> "Today" }) },
-                navigationIcon = { if (nav.previousBackStackEntry != null && route !in listOf("today", "people", "sunday")) TextButton(onClick = { nav.popBackStack() }) { Text("Back") } },
+                route == "people" -> "People"; route == "sunday" -> "Sunday"; route == "prayer" -> "Prayer"
+                route == "promises" -> "Promises"; else -> "Today" }) },
+                navigationIcon = { if (nav.previousBackStackEntry != null && route !in TOP_ROUTES) TextButton(onClick = { nav.popBackStack() }) { Text("Back") } },
                 actions = {
                     TextButton(onClick = {
                         scope.launch {
@@ -141,15 +144,18 @@ fun HomeScreen() {
         },
         bottomBar = {
             NavigationBar {
-                val tabs = if (staff) listOf("sunday" to "Sunday") else listOf("today" to "Today", "people" to "People", "sunday" to "Sunday")
+                val tabs = if (staff) listOf("sunday" to "Sunday")
+                    else listOf("today" to "Today", "people" to "People", "prayer" to "Prayer", "promises" to "Promises", "sunday" to "Sunday")
                 tabs.forEach { (r, label) ->
                     NavigationBarItem(selected = route == r, icon = {}, label = { Text(label) }, onClick = {
                         nav.navigate(r) { popUpTo(nav.graph.startDestinationId) { saveState = true }; launchSingleTop = true; restoreState = true }
                     })
                 }
-                if (!staff) NavigationBarItem(selected = route.startsWith("note"), icon = {}, label = { Text("+ Note") },
-                    onClick = { nav.navigate("note?source=app") })
             }
+        },
+        floatingActionButton = {
+            if (!staff && !route.startsWith("note")) androidx.compose.material3.ExtendedFloatingActionButton(
+                onClick = { nav.navigate("note?source=app") }) { Text("+ Note") }
         },
     ) { pad ->
         if (role == null) Centered { CircularProgressIndicator() } else
@@ -157,6 +163,8 @@ fun HomeScreen() {
             composable("today") { TodayScreen(onOpenPerson = { nav.navigate("person/$it") }, onNote = { nav.navigate("note?source=app&person=$it") }) }
             composable("people") { PeopleScreen(onOpenPerson = { nav.navigate("person/$it") }) }
             composable("sunday") { SundayScreen(isStaff = staff) }
+            composable("prayer") { PrayerScreen(onOpenPerson = { nav.navigate("person/$it") }) }
+            composable("promises") { PromisesScreen(onOpenPerson = { nav.navigate("person/$it") }) }
             composable("person/{id}") { e -> PersonScreen(e.arguments?.getString("id") ?: "", onNote = { nav.navigate("note?source=app&person=$it") }) }
             composable("note?source={source}&person={person}",
                 arguments = listOf(navArgument("source") { defaultValue = "app" }, navArgument("person") { nullable = true; defaultValue = null })) { e ->

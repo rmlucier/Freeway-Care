@@ -122,6 +122,57 @@ class Repo(private val context: Context) {
         sb.from("attendance").select { filter { eq("service_date", day.toString()) } }
             .decodeList<JsonObject>().mapNotNull { it.s("person_id") }.toSet()
 
+    // ── Prayer (sensitive: every read is audited server-side; only the author can change a request) ──
+    data class Prayer(val row: JsonObject, val personName: String)
+
+    /** All prayer requests I wrote or that were shared with me, with the person's name. */
+    suspend fun prayers(): List<Prayer> {
+        val rows = sb.postgrest.rpc("read_prayer_requests").decodeList<JsonObject>()
+        val names = names(rows.mapNotNull { it.s("person_id") }.toSet())
+        return rows.map { Prayer(it, names[it.s("person_id")] ?: "") }
+    }
+
+    suspend fun prayerCheckedIn(id: String, cadence: String?) {
+        val next = CareLogic.nextCheckBack(cadence, LocalDate.now())
+        sb.from("prayer_requests").update(buildJsonObject { put("check_back_on", next.toString()) }) {
+            filter { eq("id", id); eq("author_pastor", myId ?: "") }
+        }
+    }
+
+    suspend fun prayerAnswered(id: String, howGodProvided: String, testimonyOk: Boolean) {
+        sb.from("prayer_requests").update(buildJsonObject {
+            put("status", "answered"); put("answered_on", LocalDate.now().toString())
+            put("how_god_provided", howGodProvided.trim().ifBlank { null }); put("testimony_ok", testimonyOk)
+        }) { filter { eq("id", id); eq("author_pastor", myId ?: "") } }
+    }
+
+    // ── Promises (shared tier) ──
+    data class Promise(val row: JsonObject, val personName: String)
+
+    /** My open promises, soonest due first (undated last). */
+    suspend fun myOpenPromises(): List<Promise> {
+        val me = myId ?: return emptyList()
+        val rows = sb.from("promises").select {
+            filter { eq("author_pastor", me); eq("status", "open") }
+            order("due_on", Order.ASCENDING, nullsFirst = false)
+        }.decodeList<JsonObject>()
+        val names = names(rows.mapNotNull { it.s("person_id") }.toSet())
+        return rows.map { Promise(it, names[it.s("person_id")] ?: "") }
+    }
+
+    suspend fun dropPromise(promiseId: String) {
+        sb.from("promises").update(buildJsonObject { put("status", "dropped") }) { filter { eq("id", promiseId) } }
+    }
+
+    private suspend fun names(ids: Set<String>): Map<String, String> {
+        if (ids.isEmpty()) return emptyMap()
+        return sb.from("people").select(io.github.jan.supabase.postgrest.query.Columns.list("id", "first_name", "nickname", "last_name")) {
+            filter { isIn("id", ids.toList()) }
+        }.decodeList<JsonObject>().associate { p ->
+            (p.s("id") ?: "") to listOfNotNull(p.s("nickname") ?: p.s("first_name"), p.s("last_name")).joinToString(" ")
+        }
+    }
+
     // ── offline-first writes: queue locally, push on next sync ──
     /** Try to log right away (so Today updates); if offline, queue it for the next sync. */
     suspend fun logContact(personId: String, channel: String, direction: String, source: String) {
