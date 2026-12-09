@@ -55,7 +55,8 @@ class BatchSendService : Service() {
         progress.value = Progress(batchId, running = true)
         try {
             while (true) {
-                val step = runCatching { repo.claim(batchId) }.getOrElse {
+                val step = runCatching { repo.claim(batchId) }.getOrNull()
+                if (step == null) {
                     if (++failures >= 5) { update("Stopped: no connection. Resume from the app."); return }
                     delay(15_000L * failures); continue
                 }
