@@ -46,6 +46,9 @@ import io.github.jan.supabase.auth.status.SessionStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.navArgument
 
 @Composable
 fun FreewayCareRoot(onUnlock: () -> Unit) {
@@ -61,10 +64,6 @@ fun FreewayCareRoot(onUnlock: () -> Unit) {
     }
 }
 
-@Composable
-private fun Centered(content: @Composable () -> Unit) =
-    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally) { content() }
 
 @Composable
 fun LoginScreen() {
@@ -107,51 +106,62 @@ fun LockScreen(onUnlock: () -> Unit) {
     }
 }
 
+/** Set by MainActivity when the home-screen widget opens the app straight to a quick note. */
+object LaunchRequest { val openNote = kotlinx.coroutines.flow.MutableStateFlow(false) }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen() {
     val app = LocalContext.current.app
     val scope = rememberCoroutineScope()
-    var tab by rememberSaveable { mutableStateOf(0) }
-    LaunchedEffect(Unit) { SyncScheduler.syncNow(app) }
+    val nav = androidx.navigation.compose.rememberNavController()
+    val repo = remember { church.freeway.care.data.Repo(app) }
+    var role by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { SyncScheduler.syncNow(app); role = runCatching { repo.myRole() }.getOrNull() ?: "pastor" }
+    val openNote by LaunchRequest.openNote.collectAsState()
+    LaunchedEffect(openNote) { if (openNote) { LaunchRequest.openNote.value = false; nav.navigate("note?source=widget") } }
+    val staff = role == "staff"
+    val entry by nav.currentBackStackEntryAsState()
+    val route = entry?.destination?.route ?: ""
     Scaffold(
         topBar = {
-            TopAppBar(title = { Text(if (tab == 0) "Today" else "People") }, actions = {
-                TextButton(onClick = {
-                    scope.launch {
-                        // Signing out wipes the phone copy. Nothing pastoral stays on a signed-out device.
-                        withContext(Dispatchers.IO) { app.db.clearAllTables() }
-                        app.supabase.auth.signOut()
-                    }
-                }) { Text("Sign out") }
-            })
+            TopAppBar(title = { Text(when {
+                route.startsWith("person") -> "Person"; route.startsWith("note") -> "Quick note"
+                route == "people" -> "People"; route == "sunday" -> "Sunday"; else -> "Today" }) },
+                navigationIcon = { if (nav.previousBackStackEntry != null && route !in listOf("today", "people", "sunday")) TextButton(onClick = { nav.popBackStack() }) { Text("Back") } },
+                actions = {
+                    TextButton(onClick = {
+                        scope.launch {
+                            // Signing out wipes the phone copy. Nothing pastoral stays on a signed-out device.
+                            withContext(Dispatchers.IO) { app.db.clearAllTables() }
+                            app.supabase.auth.signOut()
+                        }
+                    }) { Text("Sign out") }
+                })
         },
         bottomBar = {
             NavigationBar {
-                NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = {}, label = { Text("Today") })
-                NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = {}, label = { Text("People") })
+                val tabs = if (staff) listOf("sunday" to "Sunday") else listOf("today" to "Today", "people" to "People", "sunday" to "Sunday")
+                tabs.forEach { (r, label) ->
+                    NavigationBarItem(selected = route == r, icon = {}, label = { Text(label) }, onClick = {
+                        nav.navigate(r) { popUpTo(nav.graph.startDestinationId) { saveState = true }; launchSingleTop = true; restoreState = true }
+                    })
+                }
+                if (!staff) NavigationBarItem(selected = route.startsWith("note"), icon = {}, label = { Text("+ Note") },
+                    onClick = { nav.navigate("note?source=app") })
             }
         },
     ) { pad ->
-        Column(Modifier.padding(pad)) { if (tab == 0) TodayTab() else PeopleTab() }
-    }
-}
-
-@Composable
-private fun TodayTab() = Centered {
-    Text("Today's list arrives in step 6.", style = MaterialTheme.typography.bodyLarge)
-}
-
-@Composable
-private fun PeopleTab() {
-    val app = LocalContext.current.app
-    val people by app.db.people().observeAll().collectAsState(initial = emptyList())
-    if (people.isEmpty()) return Centered { Text("No one synced yet. Pull happens on open and every 6 hours.") }
-    LazyColumn {
-        items(people, key = { it.id }) { p ->
-            ListItem(headlineContent = { Text(p.displayName) }, supportingContent = { Text(p.status) },
-                modifier = Modifier.clickable { /* person page: step 6 */ })
-            HorizontalDivider()
+        if (role == null) Centered { CircularProgressIndicator() } else
+        androidx.navigation.compose.NavHost(nav, startDestination = if (staff) "sunday" else "today", modifier = Modifier.padding(pad)) {
+            composable("today") { TodayScreen(onOpenPerson = { nav.navigate("person/$it") }, onNote = { nav.navigate("note?source=app&person=$it") }) }
+            composable("people") { PeopleScreen(onOpenPerson = { nav.navigate("person/$it") }) }
+            composable("sunday") { SundayScreen(isStaff = staff) }
+            composable("person/{id}") { e -> PersonScreen(e.arguments?.getString("id") ?: "", onNote = { nav.navigate("note?source=app&person=$it") }) }
+            composable("note?source={source}&person={person}",
+                arguments = listOf(navArgument("source") { defaultValue = "app" }, navArgument("person") { nullable = true; defaultValue = null })) { e ->
+                QuickNoteScreen(e.arguments?.getString("person"), e.arguments?.getString("source") ?: "app", onDone = { nav.popBackStack() })
+            }
         }
     }
 }

@@ -23,6 +23,10 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                 supabase.from("contact_events").upsert(batch.map(ContactEventRow::from)) { ignoreDuplicates = true }
                 db.pendingContacts().remove(batch.map { it.localId })
             }
+            for (batch in SyncLogic.batches(db.pendingNotes().all())) {
+                supabase.from("quick_notes").upsert(batch.map(NoteRow::from)) { ignoreDuplicates = true }
+                db.pendingNotes().remove(batch.map { it.localId })
+            }
             var cursor = db.syncState().get(CURSOR) ?: SyncLogic.EPOCH
             do {
                 val page = supabase.from("people").select(Columns.raw(PersonRow.COLUMNS)) {

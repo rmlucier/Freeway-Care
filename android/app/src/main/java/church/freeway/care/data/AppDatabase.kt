@@ -21,6 +21,14 @@ interface PeopleDao {
 
     @Query("delete from people")
     suspend fun clear()
+
+    @Query("select * from people where id = :id")
+    suspend fun get(id: String): PersonEntity?
+
+    @Query("""select * from people where status not in ('moved','left','deceased')
+              and (firstName like '%' || :q || '%' or lastName like '%' || :q || '%' or nickname like '%' || :q || '%')
+              order by firstName, lastName limit 50""")
+    suspend fun search(q: String): List<PersonEntity>
 }
 
 @Dao
@@ -47,16 +55,31 @@ interface SyncStateDao {
     suspend fun clear()
 }
 
-@Database(entities = [PersonEntity::class, PendingContactEntity::class, SyncStateEntity::class], version = 1, exportSchema = true)
+@Dao
+interface PendingNoteDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun add(e: PendingNoteEntity)
+
+    @Query("select * from pending_notes order by createdAt")
+    suspend fun all(): List<PendingNoteEntity>
+
+    @Query("delete from pending_notes where localId in (:ids)")
+    suspend fun remove(ids: List<String>)
+}
+
+@Database(entities = [PersonEntity::class, PendingContactEntity::class, SyncStateEntity::class, PendingNoteEntity::class], version = 2, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun people(): PeopleDao
     abstract fun pendingContacts(): PendingContactDao
     abstract fun syncState(): SyncStateDao
+    abstract fun pendingNotes(): PendingNoteDao
 
     companion object {
         @Volatile private var instance: AppDatabase? = null
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
-            instance ?: Room.databaseBuilder(context, AppDatabase::class.java, "freeway-care.db").build().also { instance = it }
+            instance ?: Room.databaseBuilder(context, AppDatabase::class.java, "freeway-care.db")
+                // v1 never shipped to anyone; the people table is a cache that refills on sync.
+                .fallbackToDestructiveMigrationFrom(1).build().also { instance = it }
         }
     }
 }

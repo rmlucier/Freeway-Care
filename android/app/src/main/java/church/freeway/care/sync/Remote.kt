@@ -39,3 +39,16 @@ data class ContactEventRow(
         fun from(e: PendingContactEntity) = ContactEventRow(e.localId, e.personId, e.channel, e.direction, e.occurredAt, e.source)
     }
 }
+
+@Serializable
+data class NoteRow(
+    val id: String,
+    @SerialName("person_id") val personId: String,
+    val body: String,
+    val source: String,
+    @SerialName("created_at") val createdAt: String,
+) {
+    companion object {
+        fun from(e: church.freeway.care.data.PendingNoteEntity) = NoteRow(e.localId, e.personId, e.body, e.source, e.createdAt)
+    }
+}

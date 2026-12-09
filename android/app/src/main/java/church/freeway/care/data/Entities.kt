@@ -35,3 +35,13 @@ data class SyncStateEntity(
     @PrimaryKey val key: String,
     val value: String,
 )
+
+/** Quick notes written on the phone, queued until they reach the server (works offline). */
+@Entity(tableName = "pending_notes")
+data class PendingNoteEntity(
+    @PrimaryKey val localId: String,      // UUID; also the server id so a retry can't duplicate
+    val personId: String,
+    val body: String,
+    val source: String,                   // 'app' | 'widget'
+    val createdAt: String,
+)
