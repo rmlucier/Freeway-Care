@@ -1369,7 +1369,7 @@ One page, approved by the board, covering:
 8. Voice profile + banned-phrase checks + draft_edits learning
 9. Rhythm engine + daily picks + Today + tap-to-text/call + crisis flag + exclusions
 
-> **Milestone — 10-man pilot.** After the steps above are working (connector, PCO import, People/Person, quick note, voice profile, Today + tap-to-text), import 10 men only and use it for 2 weeks before building anything further. Keep a running list of what was missing or annoying; reorder the remaining steps from that list.
+> **No pilot (Roy, 2026-12-09).** Build continues straight through the order above; feedback from real use reorders the remaining steps as it comes in.
 
 10. Promises + Prayer screens
 11. Batches + throttled send service
