@@ -1,0 +1,59 @@
+package church.freeway.care.ui
+
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
+import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+
+@Composable
+fun Centered(content: @Composable () -> Unit) =
+    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally) { content() }
+
+@Composable
+fun SectionTitle(text: String) =
+    Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp))
+
+fun Context.activity(): FragmentActivity? = when (this) {
+    is FragmentActivity -> this
+    is ContextWrapper -> baseContext.activity()
+    else -> null
+}
+
+/** Ask for fingerprint/face/PIN before showing something sensitive (Care tab). */
+fun Context.withBiometric(title: String, onOk: () -> Unit) {
+    val act = activity() ?: return
+    BiometricPrompt(act, ContextCompat.getMainExecutor(act), object : BiometricPrompt.AuthenticationCallback() {
+        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onOk()
+    }).authenticate(BiometricPrompt.PromptInfo.Builder().setTitle(title)
+        .setAllowedAuthenticators(BIOMETRIC_WEAK or DEVICE_CREDENTIAL).build())
+}
+
+/** Open Google Messages (or the default SMS app) to this person with the opener prefilled. The pastor sends it. */
+fun Context.openText(phone: String, body: String?) {
+    val i = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$phone"))
+    if (!body.isNullOrBlank()) i.putExtra("sms_body", body)
+    startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
+/** Open the dialer with the number filled in. The pastor presses call. */
+fun Context.openDialer(phone: String) =
+    startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+
+fun shortDate(iso: String?): String = iso?.take(10) ?: ""

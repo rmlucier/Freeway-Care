@@ -1,5 +1,6 @@
 package church.freeway.care
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
@@ -14,6 +15,18 @@ class MainActivity : FragmentActivity() {
         // Pastoral data: no screenshots, no preview in the recent-apps switcher.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         ProcessLifecycleOwner.get().lifecycle.addObserver(AppLock)
+        handle(intent)
         setContent { FreewayCareRoot(onUnlock = { AppLock.prompt(this) }) }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handle(intent)
+    }
+
+    private fun handle(intent: Intent?) {
+        if (intent?.getStringExtra(EXTRA_OPEN) == "note") church.freeway.care.ui.LaunchRequest.openNote.value = true
+    }
+
+    companion object { const val EXTRA_OPEN = "open" }
 }
