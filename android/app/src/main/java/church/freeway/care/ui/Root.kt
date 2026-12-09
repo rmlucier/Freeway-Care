@@ -135,7 +135,7 @@ fun HomeScreen() {
             TopAppBar(title = { Text(when {
                 route.startsWith("person") -> "Person"; route.startsWith("note") -> "Quick note"
                 route == "people" -> "People"; route == "sunday" -> "Sunday"; route == "prayer" -> "Prayer"
-                route == "promises" -> "Promises"; route.startsWith("batch") -> "Batches"
+                route == "promises" -> "Promises"; route.startsWith("batch") -> "Batches"; route == "summary" -> "This week"
                 route == "setup" -> "Setup"; route == "share" -> "Who was that with?"; else -> "Today" }) },
                 navigationIcon = { if (nav.previousBackStackEntry != null && route !in TOP_ROUTES) TextButton(onClick = { nav.popBackStack() }) { Text("Back") } },
                 actions = {
@@ -161,7 +161,9 @@ fun HomeScreen() {
     ) { pad ->
         if (role == null) Centered { CircularProgressIndicator() } else
         androidx.navigation.compose.NavHost(nav, startDestination = if (staff) "sunday" else "today", modifier = Modifier.padding(pad)) {
-            composable("today") { TodayScreen(onOpenPerson = { nav.navigate("person/$it") }, onNote = { nav.navigate("note?source=app&person=$it") }) }
+            composable("today") { TodayScreen(onOpenPerson = { nav.navigate("person/$it") }, onNote = { nav.navigate("note?source=app&person=$it") },
+                onSummary = { nav.navigate("summary") }) }
+            composable("summary") { SummaryScreen() }
             composable("people") { PeopleScreen(onOpenPerson = { nav.navigate("person/$it") }) }
             composable("sunday") { SundayScreen(isStaff = staff) }
             composable("prayer") { PrayerScreen(onOpenPerson = { nav.navigate("person/$it") }) }

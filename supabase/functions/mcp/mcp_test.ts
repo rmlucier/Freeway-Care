@@ -35,6 +35,7 @@ async function rpc(token: string | null, method: string, params: unknown = {}) {
 async function call(who: string, name: string, args: Record<string, unknown> = {}) {
   const { body } = await rpc(tok[who], "tools/call", { name, arguments: args });
   const r = body.result;
+  if (!r) console.error(JSON.stringify(body));
   return { isError: !!r?.isError, text: r?.content?.[0]?.text as string, data: r?.isError ? null : JSON.parse(r.content[0].text) };
 }
 
@@ -224,4 +225,23 @@ Deno.test("batches: Claude drafts with checks, can't send; non-admin can't see",
   const el = await call("elissa", "list_batches");
   assertEquals(el.data.length, 0);
   await sql`delete from batches`;
+});
+
+Deno.test("Wednesday summary: data, save, combined is admin-only", async () => {
+  const p = await call("roy", "add_prayer_request", { person: "Pete Practice", request: "new job", category: "work" });
+  assert(!p.isError, p.text);
+  const d = await call("roy", "get_summary_data", {});
+  assert(!d.isError, d.text);
+  assert(Array.isArray(d.data.prayer_themes_30_days) && d.data.prayer_themes_30_days.some((t: { category: string }) => t.category === "work"));
+  assert(!JSON.stringify(d.data.prayer_themes_30_days).includes("new job"), "themes carry no request text");
+  const ch = await call("roy", "get_summary_data", { scope: "church" });
+  assertEquals(ch.data.pastors.length, 2);
+  assert((await call("elissa", "get_summary_data", { scope: "church" })).isError);
+  assert(!(await call("roy", "save_summary", { body_md: "# week" })).isError);
+  assert(!(await call("roy", "save_summary", { body_md: "# week v2" })).isError, "same week overwrites");
+  assert(!(await call("roy", "save_summary", { body_md: "# church", combined: true })).isError);
+  assert((await call("elissa", "save_summary", { body_md: "x", combined: true })).isError);
+  const rows = await sql`select pastor_id, body_md from weekly_summaries order by body_md`;
+  assertEquals(rows.map((r) => r.body_md), ["# church", "# week v2"]);
+  await sql`delete from weekly_summaries`; await sql`delete from prayer_requests where request = 'new job'`;
 });
