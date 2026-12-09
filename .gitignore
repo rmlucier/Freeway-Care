@@ -1,0 +1,39 @@
+# Secrets
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+google-services.json
+*.age
+*.pem
+*.p12
+key.properties
+
+# Supabase
+supabase/.branches
+supabase/.temp
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/**/build/
+android/local.properties
+android/.idea/
+*.iml
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Node / Deno
+node_modules/
+
+# OS / editors
+.DS_Store
+.vscode/
+.idea/
+
+# Backups never live in the repo
+*.dump
+*.sql.gz
+Backups/
