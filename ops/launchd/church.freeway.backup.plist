@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Mac 2: copy to ~/Library/LaunchAgents/ and load with
+     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/church.freeway.backup.plist -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>church.freeway.backup</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/bash</string><string>-lc</string><string>$HOME/freeway-care/ops/backup.sh</string></array>
+  <key>StartCalendarInterval</key>
+  <dict><key>Hour</key><integer>2</integer><key>Minute</key><integer>30</integer></dict>
+  <key>StandardOutPath</key><string>/tmp/church.freeway.backup.log</string>
+  <key>StandardErrorPath</key><string>/tmp/church.freeway.backup.log</string>
+</dict>
+</plist>
