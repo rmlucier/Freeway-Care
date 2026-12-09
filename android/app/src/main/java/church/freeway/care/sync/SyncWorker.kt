@@ -1,0 +1,45 @@
+package church.freeway.care.sync
+
+import android.content.Context
+import android.util.Log
+import androidx.work.CoroutineWorker
+import androidx.work.WorkerParameters
+import church.freeway.care.app
+import church.freeway.care.data.SyncStateEntity
+import io.github.jan.supabase.auth.auth
+import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.query.Columns
+import io.github.jan.supabase.postgrest.query.Order
+
+/** Push queued contact events, then pull people changed since the last cursor. Runs as the signed-in pastor, so RLS applies. */
+class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext.app
+        val supabase = app.supabase
+        if (supabase.auth.currentSessionOrNull() == null) return Result.success()
+        val db = app.db
+        return try {
+            for (batch in SyncLogic.batches(db.pendingContacts().all())) {
+                supabase.from("contact_events").upsert(batch.map(ContactEventRow::from)) { ignoreDuplicates = true }
+                db.pendingContacts().remove(batch.map { it.localId })
+            }
+            var cursor = db.syncState().get(CURSOR) ?: SyncLogic.EPOCH
+            do {
+                val page = supabase.from("people").select(Columns.raw(PersonRow.COLUMNS)) {
+                    filter { gt("updated_at", cursor) }
+                    order("updated_at", Order.ASCENDING)
+                    limit(SyncLogic.PAGE.toLong())
+                }.decodeList<PersonRow>()
+                db.people().upsertAll(page.map { it.toEntity() })
+                cursor = SyncLogic.nextCursor(cursor, page)
+                db.syncState().put(SyncStateEntity(CURSOR, cursor))
+            } while (SyncLogic.hasMore(page))
+            Result.success()
+        } catch (e: Exception) {
+            Log.w("SyncWorker", "sync failed: ${e.javaClass.simpleName}")   // never log row contents
+            if (runAttemptCount < 5) Result.retry() else Result.failure()
+        }
+    }
+
+    companion object { const val CURSOR = "people_cursor" }
+}
