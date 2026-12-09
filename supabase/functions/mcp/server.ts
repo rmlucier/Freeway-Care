@@ -5,6 +5,9 @@
 import type { Sql, TransactionSql } from "npm:postgres@3.4.7";
 import { tools, ToolError, type Deps } from "./tools.ts";
 
+// Changes whenever the tool set changes, so Claude sees a new server version and reloads the list.
+export const SERVER_VERSION = `0.2.${tools.length}-${[...tools.map((t) => t.name).join(",")].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7).toString(36)}`;
+
 export const SUPPORTED_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 export const INSTRUCTIONS = `Freeway Care: pastoral care data for Freeway Church. You act as one pastor and see only what they can see.
@@ -96,7 +99,7 @@ export function makeHandler(sql: Sql, deps: Deps = {}) {
         return json(rpcResult(id, {
           protocolVersion: SUPPORTED_VERSIONS.includes(asked) ? asked : SUPPORTED_VERSIONS[0],
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: "freeway-care", version: "0.1.0" },
+          serverInfo: { name: "freeway-care", version: SERVER_VERSION },
           instructions: `${INSTRUCTIONS}\nYou are acting for ${caller.name}.`,
         }));
       }
