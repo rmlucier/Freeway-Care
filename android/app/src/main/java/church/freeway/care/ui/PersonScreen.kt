@@ -36,7 +36,7 @@ import kotlinx.serialization.json.JsonObject
 private val TABS = listOf("Timeline", "About", "Care", "Promises")
 
 @Composable
-fun PersonScreen(id: String, onNote: (String) -> Unit) {
+fun PersonScreen(id: String, onNote: (String) -> Unit, onOpenPerson: (String) -> Unit = {}) {
     val ctx = LocalContext.current
     val repo = remember { Repo(ctx) }
     val scope = rememberCoroutineScope()
@@ -53,6 +53,7 @@ fun PersonScreen(id: String, onNote: (String) -> Unit) {
                 Text(it.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
             }
             if (p.s("needs_care") == "true") Text("Needs care", color = MaterialTheme.colorScheme.error)
+            PersonCareLevel(id, isPastor = true, onOpenPerson = onOpenPerson)
             Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (phone != null && p.s("do_not_text") != "true") Button(onClick = {
                     scope.launch { repo.logContact(id, "sms", "out", "tap_to_text") }; ctx.openText(phone, null)

@@ -258,3 +258,30 @@ Deno.test("rest: day off and time off are the pastor's own", async () => {
   assert((await call("roy", "add_time_off", { starts_on: "2030-07-10", ends_on: "2030-07-01" })).isError);
   await sql`delete from pastor_rest`;
 });
+
+Deno.test("Care Level + Paul/Timothy", async () => {
+  const counts = await call("roy", "list_by_care_level", {});
+  assert(!counts.isError, counts.text);
+  assert(counts.data.length > 0);
+  const pete = await call("roy", "care_level", { person: "Pete Practice" });
+  assert(!pete.isError, pete.text);
+  assert(pete.data.reasons.length > 0, "always explains itself");
+  const o = await call("roy", "override_care_level", { person: "Rita Regular", level: 3, reason: "knows something" });
+  assert(!o.isError, o.text);
+  assertEquals(o.data.band, "outreach");
+  assert((await call("roy", "override_care_level", { person: "Rita Regular", level: 3, reason: "" })).isError, "reason required");
+  assert(!(await call("roy", "override_care_level", { person: "Rita Regular", level: null, reason: "clear" })).isError);
+
+  assert((await call("roy", "start_mentorship", { paul: "Paula Practice", timothy: "Frank Fixture" })).isError, "same gender by default");
+  const s = await call("roy", "start_mentorship", { paul: "Dave Demo", timothy: "Frank Fixture", focus: "new believer" });
+  assert(!s.isError, s.text);
+  const g = await call("roy", "get_mentorships", { person: "Frank Fixture" });
+  assertEquals(g.data[0].role, "their_paul");
+  assert(!(await call("roy", "log_mentor_meeting", { mentorship_id: s.data.id })).isError);
+  const sug = await call("roy", "suggest_mentor", { person: "Mark Mockup" });
+  assert(!sug.isError, sug.text);
+  const e = await call("roy", "end_mentorship", { mentorship_id: s.data.id, outcome: "completed" });
+  assert(!e.isError, e.text);
+  await sql`delete from mentorships`;
+  await sql`update care_levels set override_level = null, override_until = null`;
+});
