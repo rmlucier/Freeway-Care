@@ -90,7 +90,7 @@ begin
       (select count(distinct v.staff_id) from vibe_checks v where v.person_id = p.id and v.ring <> 'unknown'
          and v.checked_on > current_date - 90)::int as vibe_n
     from people p
-    where p.church_id = ch and p.status not in ('moved','left','deceased') and not p.exclude_from_care
+    where p.church_id = ch and in_care_pool(p)
       and (p.birthdate is null or age_years(p.birthdate) >= 16)
   ), f as (
     select b.*,
@@ -170,7 +170,7 @@ begin
             from care_levels l where l.person_id = c.person_id),
          pa.name, p.gender
   from connectedness c join people p on p.id = c.person_id left join pastors pa on pa.id = p.assigned_pastor
-  where c.church_id = my_church_id()
+  where c.church_id = my_church_id() and in_care_pool(p)
     and (p_ring is null or (case when c.override_until >= current_date then c.override_ring else c.ring end) = p_ring)
   order by array_position(array['core','connected','fringe','new'], case when c.override_until >= current_date then c.override_ring else c.ring end), 2;
 end $$;
@@ -232,3 +232,26 @@ revoke execute on function public.refresh_connectedness(), public.connectedness_
 grant execute on function public.refresh_connectedness(), public.connectedness_list(text), public.ring_movement(int),
   public.override_ring(uuid, text, text, date), public.vibe_queue(int), public.ring_name(int), public.ring_num(text),
   public.ring_of_score(int) to authenticated;
+
+-- Fix for step 16: Care Level lists only the care pool (§ in_care_pool), not every PCO record.
+create or replace function public.care_level_list(p_band text default null)
+returns table (person_id uuid, name text, level int, band text, reasons text[], overridden bool,
+               override_reason text, assigned_pastor text, computed_at timestamptz)
+language plpgsql volatile security definer set search_path = public as $$
+begin
+  if not is_pastor_or_staff() then return; end if;
+  if not exists (select 1 from care_levels c where c.church_id = my_church_id() and c.computed_at > now() - interval '20 hours') then
+    perform refresh_care_levels();
+  end if;
+  return query
+  select c.person_id, concat_ws(' ', coalesce(p.nickname, p.first_name), p.last_name),
+         case when c.override_until >= current_date then c.override_level else c.level end,
+         case when c.override_until >= current_date then care_band(c.override_level) else c.band end,
+         c.reasons, coalesce(c.override_until >= current_date, false),
+         case when c.override_until >= current_date then c.override_reason end,
+         pa.name, c.computed_at
+  from care_levels c join people p on p.id = c.person_id left join pastors pa on pa.id = p.assigned_pastor
+  where c.church_id = my_church_id() and in_care_pool(p)
+    and (p_band is null or (case when c.override_until >= current_date then care_band(c.override_level) else c.band end) = p_band)
+  order by 3 nulls last, 2;
+end $$;

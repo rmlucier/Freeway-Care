@@ -71,4 +71,12 @@ insert into connectedness_history (person_id, church_id, ring, at) values (:paul
 select pg_temp.as_user(:roy);
 select pg_temp.check((select direction from ring_movement(30) where person_id = :dave::uuid) = 'in', 'moved in');
 reset role;
+-- only the care pool: a PCO record with no recent signal isn't rated
+update people set pco_id = 'pco-old-1', status = 'guest', needs_care = false, care_confirmed_at = null, first_visit_on = null
+  where id = :mark;
+delete from attendance where person_id = :mark; delete from contact_events where person_id = :mark; delete from group_members where person_id = :mark;
+select pg_temp.as_user(:roy);
+select pg_temp.check(not exists (select 1 from connectedness_list() where person_id = :mark::uuid), 'outside the care pool → no ring');
+select pg_temp.check(not exists (select 1 from care_level_list() where person_id = :mark::uuid), 'outside the care pool → no Care Level');
+reset role;
 rollback;
