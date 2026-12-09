@@ -953,4 +953,148 @@ const restTools: Tool[] = [
   },
 ];
 
-export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools];
+// ── Care Level (§8b) + Paul/Timothy. Pastors/staff only. Never put a level, band or reason
+//    in a text, draft, batch, email or export, and never tell the person. ──
+const BANDS = ["care_now", "outreach", "connection", "next_step", "thriving", "new"] as const;
+const NEVER = "Internal to pastors/staff: never mention it in a text, draft, batch or to the person.";
+const careTools: Tool[] = [
+  {
+    name: "care_level",
+    description: `One person's Care Level (1–10, or 'new' in their first 6 weeks), band, and the plain reasons behind it. ${NEVER}`,
+    inputSchema: obj({ person: { type: "string" } }, ["person"]),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => {
+      const p = await person(tx, str(a, "person"));
+      const [r] = await tx`select * from care_level_list() where person_id = ${p.id}`;
+      if (!r) throw new ToolError(`${p.name} has no Care Level (under 16, moved, or excluded from care).`);
+      return r;
+    },
+  },
+  {
+    name: "list_by_care_level",
+    description: `Everyone in one band (care_now 1–2, outreach 3–4, connection 5–6, next_step 7–8, thriving 9–10, new), lowest first, with reasons and assigned pastor. Omit band for counts per band. ${NEVER}`,
+    inputSchema: obj({ band: { type: "string", enum: [...BANDS] } }),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => {
+      const band = oneOf(a, "band", BANDS, false);
+      if (!band) return await tx`select band, count(*)::int as people from care_level_list() group by band order by min(coalesce(level, 0))`;
+      return await tx`select * from care_level_list(${band})`;
+    },
+  },
+  {
+    name: "override_care_level",
+    description: "Pastors only. Pin someone's Care Level with a one-line reason (required) until a date (default 30 days). level null clears the pin.",
+    inputSchema: obj({ person: { type: "string" }, level: { type: ["integer", "null"], minimum: 1, maximum: 10 }, reason: { type: "string" }, until: { type: "string" } }, ["person", "level", "reason"]),
+    run: async (tx, a) => {
+      const p = await person(tx, str(a, "person"));
+      const level = a.level === null ? null : Number(a.level);
+      if (level !== null && !(Number.isInteger(level) && level >= 1 && level <= 10)) throw new ToolError("level must be 1–10 or null.");
+      const until = date(a, "until");
+      await tx`select override_care_level(${p.id}::uuid, ${level}::int, ${str(a, "reason")}, coalesce(${until}::date, current_date + 30))`;
+      return (await tx`select * from care_level_list() where person_id = ${p.id}`)[0];
+    },
+  },
+  {
+    name: "get_mentorships",
+    description: "Someone's Paul (mentor), Timothys (people they mentor) and Barnabas, with rhythm, last meeting and whether it has stalled (no meeting in 2× rhythm). Omit person for all live mentorships.",
+    inputSchema: obj({ person: { type: "string" } }),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => {
+      const ref = str(a, "person", false);
+      const pid = ref ? (await person(tx, ref)).id : null;
+      return await tx`
+        select m.id, m.kind, m.status, m.focus, m.rhythm_days, m.started_on, m.last_met_on, m.ended_on,
+               concat_ws(' ', coalesce(a.nickname, a.first_name), a.last_name) as paul,
+               concat_ws(' ', coalesce(b.nickname, b.first_name), b.last_name) as timothy,
+               case when ${pid}::uuid is null then null when m.mentee_id = ${pid}::uuid then 'their_paul' else 'their_timothy' end as role,
+               m.status = 'active' and coalesce(m.last_met_on, m.started_on) < current_date - 2 * m.rhythm_days as stalled
+        from mentorships m join people a on a.id = m.mentor_id join people b on b.id = m.mentee_id
+        where (${pid}::uuid is null and m.status in ('proposed','active','paused'))
+           or m.mentor_id = ${pid}::uuid or m.mentee_id = ${pid}::uuid
+        order by m.status, m.started_on desc`;
+    },
+  },
+  {
+    name: "suggest_mentor",
+    description: "2–3 possible Pauls for someone: same gender, Care Level 8–10, path stage contribute/lead preferred, fewer than 2 active Timothys, with one-line reasons (shared groups, life stage). Claude suggests; the pastor decides and asks.",
+    inputSchema: obj({ person: { type: "string" } }, ["person"]),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => {
+      const p = await person(tx, str(a, "person"));
+      return await tx`
+        with me as (select id, gender, birthdate from people where id = ${p.id}),
+        c as (
+          select x.id, concat_ws(' ', coalesce(x.nickname, x.first_name), x.last_name) as name, l.level, x.path_stage,
+                 (select count(*) from mentorships m where m.mentor_id = x.id and m.status = 'active' and m.kind = 'paul_timothy')::int as timothys,
+                 (select string_agg(g.name, ', ') from group_members g1 join group_members g2 on g2.group_id = g1.group_id and g2.person_id = me.id
+                    join groups g on g.id = g1.group_id where g1.person_id = x.id and not g.archived) as shared_groups,
+                 abs(extract(year from age(x.birthdate)) - extract(year from age(me.birthdate)))::int as age_gap
+          from people x cross join me join care_level_list() l on l.person_id = x.id
+          where x.id <> me.id and x.gender is not distinct from me.gender and l.level >= 8
+            and (x.birthdate is null or age_years(x.birthdate) >= 21)
+            and not exists (select 1 from mentorships m where m.mentor_id = x.id and m.mentee_id = me.id and m.status <> 'completed'))
+        select id, name, array_remove(array[
+                 'Care Level ' || level,
+                 case when path_stage in ('contribute','lead') then 'path: ' || path_stage end,
+                 case when timothys = 0 then 'no Timothys yet' else timothys || ' Timothy' end,
+                 case when shared_groups is not null then 'both in ' || shared_groups end,
+                 case when age_gap between 5 and 25 then 'a season or two ahead' end], null) as reasons
+        from c where timothys < 2
+        order by (path_stage in ('contribute','lead')) desc nulls last, (shared_groups is not null) desc, level desc, timothys
+        limit 3`;
+    },
+  },
+  {
+    name: "start_mentorship",
+    description: "Record a Paul/Timothy (or Barnabas) pairing after the pastor has asked both and they said yes (status active), or as 'proposed' before asking. Same gender unless allow_cross_gender. A Timothy under 18 needs parent_approved=true and group settings only.",
+    inputSchema: obj({
+      paul: { type: "string" }, timothy: { type: "string" }, kind: { type: "string", enum: ["paul_timothy", "barnabas"] },
+      status: { type: "string", enum: ["proposed", "active"] }, focus: { type: "string" }, rhythm_days: { type: "integer", minimum: 1, maximum: 90 },
+      parent_approved: { type: "boolean" }, allow_cross_gender: { type: "boolean" },
+    }, ["paul", "timothy"]),
+    run: async (tx, a) => {
+      const m = await person(tx, str(a, "paul")), t = await person(tx, str(a, "timothy"));
+      const [g] = await tx`select (select gender from people where id = ${m.id}) as a, (select gender from people where id = ${t.id}) as b`;
+      if (g.a && g.b && g.a !== g.b && !bool(a, "allow_cross_gender")) throw new ToolError(`${m.name} and ${t.name} are not the same gender. Mentoring pairs are same-gender by default.`);
+      const [r] = await tx`
+        insert into mentorships (mentor_id, mentee_id, kind, status, focus, rhythm_days, parent_approved)
+        values (${m.id}, ${t.id}, ${oneOf(a, "kind", ["paul_timothy", "barnabas"], false) ?? "paul_timothy"},
+                ${oneOf(a, "status", ["proposed", "active"], false) ?? "active"}, ${str(a, "focus", false)},
+                ${a.rhythm_days ? Number(a.rhythm_days) : 14}, ${bool(a, "parent_approved")})
+        returning id, status`;
+      return { ...r, paul: m.name, timothy: t.name };
+    },
+  },
+  {
+    name: "log_mentor_meeting",
+    description: "Note that a Paul and Timothy met (default today). Activates a proposed pairing.",
+    inputSchema: obj({ mentorship_id: { type: "string" }, met_on: { type: "string" } }, ["mentorship_id"]),
+    run: async (tx, a) => {
+      const [r] = await tx`update mentorships set last_met_on = coalesce(${date(a, "met_on")}::date, current_date),
+                             status = case when status = 'proposed' then 'active' else status end
+                           where id = ${str(a, "mentorship_id")} and status <> 'completed' returning id, status, last_met_on`;
+      if (!r) throw new ToolError("No live mentorship with that id. Use get_mentorships.");
+      return r;
+    },
+  },
+  {
+    name: "end_mentorship",
+    description: "Pause or complete a mentorship. Completing it moves the Timothy's path stage forward one step (2 Tim 2:2).",
+    inputSchema: obj({ mentorship_id: { type: "string" }, outcome: { type: "string", enum: ["paused", "completed"] }, note: { type: "string" } }, ["mentorship_id", "outcome"]),
+    run: async (tx, a) => {
+      const outcome = oneOf(a, "outcome", ["paused", "completed"])!;
+      const [r] = await tx`update mentorships set status = ${outcome}, ended_on = case when ${outcome} = 'completed' then current_date end,
+                             notes = coalesce(${str(a, "note", false)}, notes)
+                           where id = ${str(a, "mentorship_id")} and status <> 'completed' returning id, mentee_id, kind`;
+      if (!r) throw new ToolError("No live mentorship with that id. Use get_mentorships.");
+      if (outcome === "completed" && r.kind === "paul_timothy") {
+        await tx`update people set path_stage = case path_stage when 'guest' then 'connect' when 'connect' then 'cultivate'
+                   when 'cultivate' then 'contribute' when 'contribute' then 'lead' else coalesce(path_stage, 'cultivate') end
+                 where id = ${r.mentee_id}`;
+      }
+      return { id: r.id, status: outcome };
+    },
+  },
+];
+
+export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools, ...careTools];

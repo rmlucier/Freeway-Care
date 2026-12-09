@@ -106,7 +106,7 @@ fun LockScreen(onUnlock: () -> Unit) {
     }
 }
 
-private val TOP_ROUTES = listOf("today", "people", "prayer", "promises", "sunday")
+private val TOP_ROUTES = listOf("today", "people", "prayer", "promises", "sunday", "levels")
 
 /** Set by MainActivity when the home-screen widget opens the app straight to a quick note. */
 object LaunchRequest {
@@ -144,7 +144,7 @@ fun HomeScreen() {
                 route.startsWith("person") -> "Person"; route.startsWith("note") -> "Quick note"
                 route == "people" -> "People"; route == "sunday" -> "Sunday"; route == "prayer" -> "Prayer"
                 route == "promises" -> "Promises"; route.startsWith("batch") -> "Batches"; route == "summary" -> "This week"
-                route == "setup" -> "Setup"; route == "checkin" -> "Sunday check-in"; route == "share" -> "Who was that with?"; else -> "Today" }) },
+                route == "setup" -> "Setup"; route == "levels" -> "Care levels"; route == "checkin" -> "Sunday check-in"; route == "share" -> "Who was that with?"; else -> "Today" }) },
                 navigationIcon = { if (nav.previousBackStackEntry != null && route !in TOP_ROUTES) TextButton(onClick = { nav.popBackStack() }) { Text("Back") } },
                 actions = {
                     if (role == "admin" && !route.startsWith("batch")) TextButton(onClick = { nav.navigate("batches") }) { Text("Batches") }
@@ -153,7 +153,7 @@ fun HomeScreen() {
         },
         bottomBar = {
             NavigationBar {
-                val tabs = if (staff) listOf("sunday" to "Sunday")
+                val tabs = if (staff) listOf("sunday" to "Sunday", "levels" to "Care levels")
                     else listOf("today" to "Today", "people" to "People", "prayer" to "Prayer", "promises" to "Promises", "sunday" to "Sunday")
                 tabs.forEach { (r, label) ->
                     NavigationBarItem(selected = route == r, icon = {}, label = { Text(label) }, onClick = {
@@ -172,6 +172,7 @@ fun HomeScreen() {
             composable("today") { TodayScreen(onOpenPerson = { nav.navigate("person/$it") }, onNote = { nav.navigate("note?source=app&person=$it") },
                 onSummary = { nav.navigate("summary") }) }
             composable("summary") { SummaryScreen() }
+            composable("levels") { CareLevelsScreen(onOpenPerson = if (staff) null else { id -> nav.navigate("person/$id") }) }
             composable("people") { PeopleScreen(onOpenPerson = { nav.navigate("person/$it") }) }
             composable("sunday") { SundayScreen(isStaff = staff, onCheckin = { nav.navigate("checkin") }) }
             composable("prayer") { PrayerScreen(onOpenPerson = { nav.navigate("person/$it") }) }
@@ -187,7 +188,8 @@ fun HomeScreen() {
             composable("batches") { BatchesScreen(onOpen = { nav.navigate("batch/$it") }) }
             composable("batch/{id}") { e -> BatchScreen(e.arguments?.getString("id") ?: "") }
             composable("promises") { PromisesScreen(onOpenPerson = { nav.navigate("person/$it") }) }
-            composable("person/{id}") { e -> PersonScreen(e.arguments?.getString("id") ?: "", onNote = { nav.navigate("note?source=app&person=$it") }) }
+            composable("person/{id}") { e -> PersonScreen(e.arguments?.getString("id") ?: "", onNote = { nav.navigate("note?source=app&person=$it") },
+                onOpenPerson = { nav.navigate("person/$it") }) }
             composable("note?source={source}&person={person}",
                 arguments = listOf(navArgument("source") { defaultValue = "app" }, navArgument("person") { nullable = true; defaultValue = null })) { e ->
                 QuickNoteScreen(e.arguments?.getString("person"), e.arguments?.getString("source") ?: "app", onDone = { nav.popBackStack() })
