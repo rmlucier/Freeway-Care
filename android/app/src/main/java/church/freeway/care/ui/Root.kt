@@ -109,7 +109,10 @@ fun LockScreen(onUnlock: () -> Unit) {
 private val TOP_ROUTES = listOf("today", "people", "prayer", "promises", "sunday")
 
 /** Set by MainActivity when the home-screen widget opens the app straight to a quick note. */
-object LaunchRequest { val openNote = kotlinx.coroutines.flow.MutableStateFlow(false) }
+object LaunchRequest {
+    val openNote = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val share = kotlinx.coroutines.flow.MutableStateFlow(false)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -122,6 +125,8 @@ fun HomeScreen() {
     LaunchedEffect(Unit) { SyncScheduler.syncNow(app); role = runCatching { repo.myRole() }.getOrNull() ?: "pastor" }
     val openNote by LaunchRequest.openNote.collectAsState()
     LaunchedEffect(openNote) { if (openNote) { LaunchRequest.openNote.value = false; nav.navigate("note?source=widget") } }
+    val share by LaunchRequest.share.collectAsState()
+    LaunchedEffect(share, role) { if (share && role != null && role != "staff") { LaunchRequest.share.value = false; nav.navigate("share") } }
     val staff = role == "staff"
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route ?: ""
@@ -130,17 +135,12 @@ fun HomeScreen() {
             TopAppBar(title = { Text(when {
                 route.startsWith("person") -> "Person"; route.startsWith("note") -> "Quick note"
                 route == "people" -> "People"; route == "sunday" -> "Sunday"; route == "prayer" -> "Prayer"
-                route == "promises" -> "Promises"; route.startsWith("batch") -> "Batches"; else -> "Today" }) },
+                route == "promises" -> "Promises"; route.startsWith("batch") -> "Batches"
+                route == "setup" -> "Setup"; route == "share" -> "Who was that with?"; else -> "Today" }) },
                 navigationIcon = { if (nav.previousBackStackEntry != null && route !in TOP_ROUTES) TextButton(onClick = { nav.popBackStack() }) { Text("Back") } },
                 actions = {
                     if (role == "admin" && !route.startsWith("batch")) TextButton(onClick = { nav.navigate("batches") }) { Text("Batches") }
-                    TextButton(onClick = {
-                        scope.launch {
-                            // Signing out wipes the phone copy. Nothing pastoral stays on a signed-out device.
-                            withContext(Dispatchers.IO) { app.db.clearAllTables() }
-                            app.supabase.auth.signOut()
-                        }
-                    }) { Text("Sign out") }
+                    if (!route.startsWith("setup")) TextButton(onClick = { nav.navigate("setup") }) { Text("Setup") }
                 })
         },
         bottomBar = {
@@ -165,6 +165,14 @@ fun HomeScreen() {
             composable("people") { PeopleScreen(onOpenPerson = { nav.navigate("person/$it") }) }
             composable("sunday") { SundayScreen(isStaff = staff) }
             composable("prayer") { PrayerScreen(onOpenPerson = { nav.navigate("person/$it") }) }
+            composable("setup") { SetupScreen(isStaff = staff, onSignOut = {
+                scope.launch {
+                    // Signing out wipes the phone copy. Nothing pastoral stays on a signed-out device.
+                    withContext(Dispatchers.IO) { app.db.clearAllTables() }
+                    app.supabase.auth.signOut()
+                }
+            }) }
+            composable("share") { ShareScreen(onDone = { nav.popBackStack() }) }
             composable("batches") { BatchesScreen(onOpen = { nav.navigate("batch/$it") }) }
             composable("batch/{id}") { e -> BatchScreen(e.arguments?.getString("id") ?: "") }
             composable("promises") { PromisesScreen(onOpenPerson = { nav.navigate("person/$it") }) }

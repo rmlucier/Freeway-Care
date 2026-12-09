@@ -25,6 +25,12 @@ interface PeopleDao {
     @Query("select * from people where id = :id")
     suspend fun get(id: String): PersonEntity?
 
+    @Query("select * from people where phoneE164 = :phone")
+    suspend fun byPhone(phone: String): List<PersonEntity>
+
+    @Query("select * from people where status not in ('moved','left','deceased')")
+    suspend fun allActive(): List<PersonEntity>
+
     @Query("""select * from people where status not in ('moved','left','deceased')
               and (firstName like '%' || :q || '%' or lastName like '%' || :q || '%' or nickname like '%' || :q || '%')
               order by firstName, lastName limit 50""")
