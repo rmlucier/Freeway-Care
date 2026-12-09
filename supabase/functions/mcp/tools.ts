@@ -2,6 +2,7 @@
 // transaction as the calling pastor, so RLS limits what it can see or change.
 // No tool sends a text, approves a draft, or hard-deletes anything.
 import type { Sql, TransactionSql } from "npm:postgres@3.4.7";
+import { checkDraft, type Banned } from "../_shared/voice.ts";
 import { syncCheckIns, syncGroups, syncPco, type FetchFn, type PcoCreds } from "../_shared/pco.ts";
 
 export class ToolError extends Error {}
@@ -644,4 +645,104 @@ const attendanceTools: Tool[] = [
   },
 ];
 
-export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools];
+// ── Today, rhythm, voice (§8, §12, §12a) ──────────────────────────────────
+async function draftCheck(tx: TransactionSql, text: string, kind: "opener" | "batch", personId: string | null) {
+  const banned = await tx`select phrase, is_regex, scope from banned_phrases` as unknown as Banned[];
+  const [vp] = await tx`select profile_md from voice_profiles where pastor_id = auth.uid()`;
+  const closeness = personId ? (await tx`select closeness from people where id = ${personId}`)[0]?.closeness : null;
+  return checkDraft(text, banned, { kind, closeness, profileMd: vp?.profile_md });
+}
+
+const todayTools: Tool[] = [
+  {
+    name: "get_today",
+    description: "The pastor's Today list: pinned (needs care, replied and waiting) plus up to 3 picks with the reason for each and whether to text or call. Same list the app shows. Picks are fixed for the day once made.",
+    inputSchema: obj({}),
+    run: async (tx) => {
+      const rest = (await tx`select pastor_resting() as r`)[0].r;
+      const rows = await tx`select * from get_today()`;
+      return { resting_today: rest, items: rows };
+    },
+  },
+  {
+    name: "care_queue",
+    description: "Everyone in the pastor's care pool who is due or flagged today, best first, with the reason. Use it to choose today's picks or to answer 'who am I behind on'. Never show internal numbers (overdue_by, streak) to the pastor.",
+    inputSchema: obj({ limit: { type: "integer" } }),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => await tx`select person_id, name, reason, suggest, overdue_by, unanswered_streak from care_queue() limit ${Math.min(Number(a.limit ?? 25), 100)}`,
+  },
+  {
+    name: "set_daily_picks",
+    description: "Set today's picks with openers (the 6:00 job, or when the pastor asks). Max 3. Openers follow the pastor's voice profile and §12a: under 160 chars, usually a question, one personal reference, nothing sensitive. Openers that break the rules are rejected with reasons: rewrite and call again.",
+    inputSchema: obj({ picks: { type: "array", items: obj({ person: P, reason: { type: "string" }, opener: { type: "string" } }, ["person", "reason"]) } }, ["picks"]),
+    run: async (tx, a) => {
+      const picks = (a.picks as Args[] | undefined) ?? [];
+      if (picks.length > 3) throw new ToolError("Max 3 picks a day.");
+      const problems: string[] = [];
+      const resolved: { id: string; name: string; reason: string; opener: string | null }[] = [];
+      for (const pk of picks) {
+        const p = await person(tx, str(pk, "person"));
+        const opener = str(pk, "opener", false);
+        if (opener) {
+          const v = await draftCheck(tx, opener, "opener", p.id);
+          if (v.length) problems.push(`${p.name}: ${v.join("; ")}`);
+        }
+        resolved.push({ id: p.id, name: p.name, reason: str(pk, "reason")!, opener });
+      }
+      if (problems.length) throw new ToolError(`Rewrite these openers (nothing was saved): ${problems.join(" | ")}`);
+      for (const r of resolved) await tx`select set_daily_pick(${r.id}, ${r.reason}, ${r.opener})`;
+      return { picked: resolved.map((r) => r.name) };
+    },
+  },
+  {
+    name: "check_draft",
+    description: "Check a text against the pastor's voice profile and the banned-phrase list before showing it. Returns the problems (empty = ok). Rewrite until it passes; never show the pastor a failing draft.",
+    inputSchema: obj({ text: { type: "string" }, kind: { type: "string", enum: ["opener", "batch"] }, person: P }, ["text"]),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => {
+      const pid = a.person ? (await person(tx, str(a, "person"))).id : null;
+      const problems = await draftCheck(tx, str(a, "text")!, (oneOf(a, "kind", ["opener", "batch"], false) ?? "opener"), pid);
+      return { ok: problems.length === 0, problems };
+    },
+  },
+  {
+    name: "get_voice_profile",
+    description: "The pastor's own voice profile (how they text) and sample count. Read it before drafting any text for them.",
+    inputSchema: obj({}),
+    annotations: { readOnlyHint: true },
+    run: async (tx) => {
+      const [v] = await tx`select profile_md, cardinality(samples) as samples, updated_at from voice_profiles where pastor_id = auth.uid()`;
+      const edits = await tx`select original, edited, context, created_at from draft_edits where pastor_id = auth.uid() order by created_at desc limit 20`;
+      return v ? { ...v, recent_edits: edits } : { profile_md: null, note: "No voice profile yet. Ask the pastor to paste 40-50 of their real texts to church people, then build one with update_voice_profile." };
+    },
+  },
+  {
+    name: "update_voice_profile",
+    description: "Save the pastor's voice profile (markdown: typical length, capitalization, punctuation, sign-offs, go-to phrases, emoji habits, how they open and ask, close friends vs newer people) and/or add sample texts. Samples are the pastor's own texts; don't include other people's messages.",
+    inputSchema: obj({ profile_md: { type: "string" }, add_samples: { type: "array", items: { type: "string" } } }),
+    run: async (tx, a, c) => {
+      const md = str(a, "profile_md", false);
+      const add = ((a.add_samples as string[] | undefined) ?? []).map((x) => String(x).trim()).filter(Boolean);
+      if (!md && !add.length) throw new ToolError("Give profile_md and/or add_samples.");
+      await tx`insert into voice_profiles (pastor_id, church_id, profile_md, samples)
+               values (auth.uid(), ${c.churchId}, ${md ?? ""}, ${add})
+               on conflict (pastor_id) do update set
+                 profile_md = coalesce(${md}, voice_profiles.profile_md),
+                 samples = voice_profiles.samples || ${add}::text[], updated_at = now()`;
+      const [v] = await tx`select cardinality(samples) as n from voice_profiles where pastor_id = auth.uid()`;
+      return { saved: true, samples: v.n };
+    },
+  },
+  {
+    name: "record_draft_edit",
+    description: "Save how the pastor changed a draft before sending (before/after). Used weekly to tune the voice profile.",
+    inputSchema: obj({ original: { type: "string" }, edited: { type: "string" }, context: { type: "string", enum: ["opener", "batch"] } }, ["original", "edited"]),
+    run: async (tx, a, c) => {
+      await tx`insert into draft_edits (church_id, pastor_id, original, edited, context)
+               values (${c.churchId}, auth.uid(), ${str(a, "original")}, ${str(a, "edited")}, ${oneOf(a, "context", ["opener", "batch"], false) ?? "opener"})`;
+      return { saved: true };
+    },
+  },
+];
+
+export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools];

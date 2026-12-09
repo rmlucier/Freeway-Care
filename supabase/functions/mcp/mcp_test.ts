@@ -160,3 +160,41 @@ Deno.test("list_candidates never includes minors", async () => {
   assert(!r.data.some((p: { name: string }) => p.name.startsWith("Parker") || p.name.startsWith("Penny")));
   assert(r.data.some((p: { name: string; waiting_on_you: boolean }) => p.name === "Dave Demo" && p.waiting_on_you));
 });
+
+Deno.test("today: waiting people pinned, picks stable for the day, never under-16s", async () => {
+  await sql`delete from daily_picks`;
+  const a = await call("roy", "get_today");
+  assert(!a.isError, a.text);
+  const pinned = a.data.items.filter((i: { section: string }) => i.section === "pinned").map((i: { name: string }) => i.name);
+  assert(pinned.includes("Dave Demo"), JSON.stringify(a.data));
+  const picks = a.data.items.filter((i: { section: string }) => i.section === "today");
+  assert(picks.length <= 3);
+  assert(!a.data.items.some((i: { name: string }) => i.name.startsWith("Penny")));
+  const b = await call("roy", "get_today");
+  assertEquals(JSON.stringify(b.data.items), JSON.stringify(a.data.items), "same list on reopen");
+  await sql`delete from daily_picks`;
+});
+
+Deno.test("set_daily_picks rejects robotic openers and saves good ones", async () => {
+  await sql`delete from daily_picks`;
+  const bad = await call("roy", "set_daily_picks", { picks: [{ person: "Mark Mockup", reason: "test", opener: "Just wanted to reach out — how are you?" }] });
+  assert(bad.isError && /Rewrite/.test(bad.text), bad.text);
+  assertEquals((await sql`select count(*)::int as n from daily_picks`)[0].n, 0, "nothing saved");
+  const ok = await call("roy", "set_daily_picks", { picks: [{ person: "Mark Mockup", reason: "test", opener: "hey man, how's the new job treating you?" }] });
+  assert(!ok.isError, ok.text);
+  const t = await call("roy", "get_today");
+  assert(t.data.items.some((i: { name: string; opener: string }) => i.name === "Mark Mockup" && i.opener?.startsWith("hey man")));
+  await sql`delete from daily_picks`;
+});
+
+Deno.test("voice profile is the pastor's own; Elissa can't see Roy's", async () => {
+  const s = await call("roy", "update_voice_profile", { profile_md: "short, lowercase, no emoji", add_samples: ["hey man", "you good?"] });
+  assertEquals(s.data.samples, 2);
+  assertEquals((await call("roy", "get_voice_profile")).data.profile_md, "short, lowercase, no emoji");
+  assertEquals((await call("elissa", "get_voice_profile")).data.profile_md, null);
+  const c = await call("roy", "check_draft", { text: "Hey Mark, how are you?" });
+  assert(!c.data.ok && c.data.problems.some((p: string) => /lowercase/.test(p)));
+  await call("roy", "record_draft_edit", { original: "Hey Mark", edited: "hey man" });
+  assertEquals((await call("elissa", "get_voice_profile")).data.recent_edits, undefined);
+  await sql`delete from voice_profiles`; await sql`delete from draft_edits`;
+});
