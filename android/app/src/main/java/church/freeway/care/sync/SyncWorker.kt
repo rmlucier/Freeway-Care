@@ -19,6 +19,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         if (supabase.auth.currentSessionOrNull() == null) return Result.success()
         val db = app.db
         return try {
+            runCatching { church.freeway.care.capture.Capture.readCallLog(applicationContext) }
             for (batch in SyncLogic.batches(db.pendingContacts().all())) {
                 supabase.from("contact_events").upsert(batch.map(ContactEventRow::from)) { ignoreDuplicates = true }
                 db.pendingContacts().remove(batch.map { it.localId })
