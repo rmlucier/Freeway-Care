@@ -16,7 +16,7 @@ hosts the Claude desktop app's scheduled tasks. It never holds the backup privat
 
 ## 3. Config on Mac 2: `~/.freeway/backup.env` (chmod 600, never committed)
 ```
-SUPABASE_DB_URL=postgresql://postgres.advzcmzrkqqxwlgluiws:<DB PASSWORD>@aws-0-us-east-2.pooler.supabase.com:5432/postgres
+SUPABASE_DB_URL=<Session pooler URI from Supabase → Connect, with the DB password filled in>
 AGE_RECIPIENT=age1…
 PG_DUMP=/opt/homebrew/opt/postgresql@17/bin/pg_dump
 SUPABASE_URL=https://advzcmzrkqqxwlgluiws.supabase.co
