@@ -8,15 +8,13 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-// Supabase URL + publishable key: android/local.properties (git-ignored) > env vars > app/client.properties (committed, public).
-// Only the publishable key belongs in the app. Never a secret or service_role key.
+// Supabase URL + publishable key: android/local.properties (git-ignored) > env vars (CI: repo variables).
+// Only the publishable key belongs in the app. Never a secret or service_role key. Not committed.
 fun props(path: String) = Properties().apply {
     val f = rootProject.file(path); if (f.exists()) f.inputStream().use { load(it) }
 }
 val local = props("local.properties")
-val client = props("app/client.properties")
-fun cfg(key: String) = (local.getProperty(key) ?: System.getenv(key)?.takeIf { it.isNotBlank() }
-    ?: client.getProperty(key) ?: "").replace("\"", "")
+fun cfg(key: String) = (local.getProperty(key) ?: System.getenv(key)?.takeIf { it.isNotBlank() } ?: "").replace("\"", "")
 
 android {
     namespace = "church.freeway.care"

@@ -47,9 +47,13 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
       - name: Build debug APK and run unit tests
+        env:
+          # Public client config (publishable key is safe in an app; RLS protects the data). Blank on PRs from forks.
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
         run: ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest
-      - name: Upload installable APK (main only)
-        if: github.ref == 'refs/heads/main'
+      - name: Upload installable APK (main only, when prod config is set)
+        if: github.ref == 'refs/heads/main' && vars.SUPABASE_PUBLISHABLE_KEY != ''
         uses: actions/upload-artifact@v4
         with:
           name: freeway-care-apk
