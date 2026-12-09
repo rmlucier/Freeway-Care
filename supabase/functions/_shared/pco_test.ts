@@ -1,7 +1,7 @@
 // PCO sync tests against LOCAL Supabase with a fake Planning Center. Run: ops/test-mcp.sh
 import postgres from "npm:postgres@3.4.7";
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { syncPco, type FetchFn } from "./pco.ts";
+import { syncCheckIns, syncPco, type FetchFn } from "./pco.ts";
 import { makeHandler, sha256Hex } from "../mcp/server.ts";
 
 const DB = Deno.env.get("LOCAL_DB_URL") ?? "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
@@ -15,7 +15,13 @@ const creds = { appId: "fake", secret: "fake" };
 // Fake PCO people. Mutate between syncs to simulate changes in Planning Center.
 type P = { id: string; first: string; last: string; gender: string; birthdate?: string; phone?: string; email?: string; hh?: string; membership?: string; status?: string };
 let pco: P[] = [];
+let checkIns: { id: string; person: string; at: string }[] = [];
 const fake: FetchFn = (url) => {
+  if (url.includes("/check_ins/")) {
+    const data = checkIns.map((c) => ({ id: c.id, type: "CheckIn", attributes: { created_at: c.at, kind: "Regular" },
+      relationships: { person: { data: { id: c.person, type: "Person" } } } }));
+    return Promise.resolve(new Response(JSON.stringify({ data, included: [], links: {} }), { status: 200 }));
+  }
   const page = Number(new URL(url).searchParams.get("offset") ?? 0);
   const slice = pco.slice(page, page + 2);   // 2 per page to exercise pagination
   const included: unknown[] = [];
@@ -33,6 +39,9 @@ const fake: FetchFn = (url) => {
 async function person(pcoId: string) { return (await sql`select * from people where pco_id = ${pcoId}`)[0]; }
 
 Deno.test.beforeEach(async () => {
+  checkIns = [];
+  await sql`delete from attendance where person_id in (select id from people where pco_id like 'T%')`;
+  await sql`update churches set pco_checkins_synced_to = null`;
   await sql`update pco_sync_runs set finished_at = now(), lease_until = null where finished_at is null`;
   await sql`delete from pco_conflicts`; await sql`delete from pco_import_allowlist`;
   await sql`delete from people where pco_id like 'T%'`; await sql`delete from households where pco_household_id like 'TH%'`;
@@ -43,6 +52,7 @@ Deno.test.beforeEach(async () => {
   ];
 });
 Deno.test.afterAll(async () => {
+  await sql`delete from attendance where person_id in (select id from people where pco_id like 'T%')`;
   await sql`delete from pco_conflicts`; await sql`delete from people where pco_id like 'T%'`;
   await sql`delete from households where pco_household_id like 'TH%'`; await sql`delete from mcp_tokens`; await sql.end();
 });
@@ -186,6 +196,54 @@ Deno.test("care pool: an old PCO record is out until there's a recent signal", a
   await sql`update people set status = 'left' where id = ${x.id}`;
   assertEquals(await inPool(), false);
   await sql`delete from people where id = ${x.id}`;
+});
+
+Deno.test("a kid's check-in marks the kid and the adults in their household as present", async () => {
+  pco.push({ id: "T4", first: "Kiddo", last: "Alpha", gender: "M", birthdate: "2018-03-03", hh: "TH1" });
+  await syncPco(sql, CH, creds, fake);
+  const sunday = new Date(Date.now() - 3 * 86_400_000).toISOString();
+  checkIns = [{ id: "CI1", person: "T4", at: sunday }, { id: "CI2", person: "NOT-IN-APP", at: sunday }];
+  const r = await syncCheckIns(sql, CH, creds, fake);
+  assertEquals([r.checkins, r.kids_marked, r.adults_marked, r.unknown_people, r.done], [2, 1, 2, 1, true]);
+  const sources = await sql`select p.pco_id, a.source from attendance a join people p on p.id = a.person_id
+                            where p.pco_id like 'T%' order by p.pco_id`;
+  assertEquals(sources.map((x) => `${x.pco_id}:${x.source}`), ["T1:kid_checkin", "T2:kid_checkin", "T4:pco_checkin"]);
+  const [adam] = await sql`select in_care_pool(p) as v from people p where pco_id = 'T1'`;
+  assertEquals(adam.v, true, "parent is in the care pool from the kid's check-in");
+  assertEquals((await syncCheckIns(sql, CH, creds, fake)).checkins, 2, "re-run is harmless");
+  assertEquals((await sql`select count(*)::int as n from attendance a join people p on p.id = a.person_id where p.pco_id like 'T%'`)[0].n, 3);
+});
+
+Deno.test("connector: mark_attended, suggest_care_pool, add_to_care_pool", async () => {
+  await syncPco(sql, CH, creds, fake);
+  await sql`update people set first_visit_on = '2019-01-01' where pco_id in ('T1','T2','T3')`;   // old records, no signal
+  const tok = "fwc_" + crypto.randomUUID().replaceAll("-", "") + crypto.randomUUID().replaceAll("-", "");
+  await sql`insert into mcp_tokens (church_id, pastor_id, kind, token_hash) values (${CH}, ${ROY}, 'claude', ${await sha256Hex(tok)})`;
+  const handler = makeHandler(sql, { pcoFetch: fake, pcoCreds: creds });
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const res = (await (await handler(new Request("http://x/mcp", {
+      method: "POST", headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+    }))).json()).result;
+    return { err: res.isError as boolean, text: res.content[0].text as string };
+  };
+  const inPool = async (id: string) => (await sql`select in_care_pool(p) as v from people p where pco_id = ${id}`)[0].v;
+  assertEquals(await inPool("T1"), false);
+
+  const m = JSON.parse((await call("mark_attended", { people: ["Adam Alpha", "Nobody Here"] })).text);
+  assertEquals([m.marked, m.newly_added, m.unresolved.length], [["Adam Alpha"], 1, 1]);
+  assertEquals(await inPool("T1"), true);
+  const [att] = await sql`select source, marked_by from attendance a join people p on p.id = a.person_id where p.pco_id = 'T1'`;
+  assertEquals([att.source, att.marked_by], ["pastor", ROY]);
+
+  const sug = JSON.parse((await call("suggest_care_pool", {})).text) as { name: string; reasons: string[] }[];
+  const beth = sug.find((x) => x.name === "Beth Alpha");
+  assert(beth && beth.reasons.includes("family is in the pool"), JSON.stringify(sug));
+
+  assert((await call("add_to_care_pool", { people: ["Beth Alpha"] })).err, "needs confirmation");
+  assert(!(await call("add_to_care_pool", { people: ["Beth Alpha"], confirmed: true })).err);
+  assertEquals(await inPool("T2"), true);
+  assertEquals((await person("T2")).status, "guest", "status untouched");
 });
 
 Deno.test("connector: pco_sync is admin-only", async () => {
