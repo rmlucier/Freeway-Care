@@ -196,6 +196,10 @@ private fun RingsCanvas(list: List<Ring>, onPick: (Ring) -> Unit) {
     val byRing = Rings.order.associateWith { r -> list.filter { it.ring == r } }
     val grey = MaterialTheme.colorScheme.outlineVariant
     val dots = remember(list) { mutableListOf<Pair<Offset, Ring>>() }
+    // Rings draw outward from the centre, then dots pop in ring by ring (300 ms total).
+    val reduce = LocalReduceMotion.current
+    val grow = remember { androidx.compose.animation.core.Animatable(if (reduce) 1f else 0f) }
+    LaunchedEffect(list) { grow.animateTo(1f, androidx.compose.animation.core.tween(Motion.LONG, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
     Canvas(Modifier.fillMaxWidth().aspectRatio(1f).padding(12.dp).pointerInput(list) {
         detectTapGestures { tap -> dots.minByOrNull { hypot(it.first.x - tap.x, it.first.y - tap.y) }
             ?.takeIf { hypot(it.first.x - tap.x, it.first.y - tap.y) < 40f }?.let { onPick(it.second) } }
@@ -203,9 +207,11 @@ private fun RingsCanvas(list: List<Ring>, onPick: (Ring) -> Unit) {
         val c = center
         val unit = size.minDimension / 2f / 4f
         dots.clear()
-        for (i in 1..3) drawCircle(grey, radius = unit * i, center = c, style = Stroke(width = 2f))
+        val g = grow.value
+        for (i in 1..3) drawCircle(grey, radius = unit * i * (0.6f + 0.4f * g), center = c, style = Stroke(width = 2f), alpha = g)
         Rings.order.forEachIndexed { ri, r ->
             val people = byRing[r].orEmpty()
+            val pop = ((g - ri * 0.15f) / 0.55f).coerceIn(0f, 1f)
             people.forEachIndexed { i, p ->
                 // spread on a few sub-orbits inside the ring so dots don't stack
                 val lane = (i % 3) * 0.28f + 0.22f
@@ -213,8 +219,8 @@ private fun RingsCanvas(list: List<Ring>, onPick: (Ring) -> Unit) {
                 val ang = (i.toFloat() / people.size.coerceAtLeast(1)) * 2f * Math.PI.toFloat() + ri
                 val pos = Offset(c.x + rad * cos(ang), c.y + rad * sin(ang))
                 val dotColor = Color(p.careBand?.let { Bands.color(it) } ?: Rings.color(r))
-                drawCircle(dotColor, radius = 9f, center = pos)
-                if (r == "new") drawCircle(Color(Rings.color("new")), radius = 12f, center = pos, style = Stroke(width = 3f))
+                drawCircle(dotColor, radius = 9f * pop, center = pos)
+                if (r == "new") drawCircle(Color(Rings.color("new")), radius = 12f * pop, center = pos, style = Stroke(width = 3f))
                 dots += pos to p
             }
         }

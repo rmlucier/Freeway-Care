@@ -7,7 +7,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
@@ -49,8 +52,10 @@ fun PeopleScreen(onOpenPerson: (String) -> Unit) {
             (q.isBlank() || listOfNotNull(p.firstName, p.lastName, p.nickname).any { it.contains(q.trim(), ignoreCase = true) })
     }
     Column {
-        OutlinedTextField(q, { q = it }, label = { Text("Search") }, singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
+        OutlinedTextField(q, { q = it }, placeholder = { Text("Search people") }, singleLine = true,
+            leadingIcon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Search, contentDescription = null) },
+            shape = MaterialTheme.shapes.extraLarge,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Space.m, vertical = Space.s))
         Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = mine, onClick = { mine = !mine }, label = { Text("Mine") })
             FilterChip(selected = guests, onClick = { guests = !guests }, label = { Text("Guests") })
@@ -63,13 +68,14 @@ fun PeopleScreen(onOpenPerson: (String) -> Unit) {
             }
         }
         if (shown.isEmpty()) Centered { Text(if (all.isEmpty()) "No one synced yet." else "No one matches.") }
-        else LazyColumn {
-            items(shown, key = { it.id }) { p ->
-                ListItem(headlineContent = { Text(p.displayName) }, supportingContent = { Text(p.status) },
-                    leadingContent = { Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        bands[p.id]?.let { BandDot(it) }; Avatar(p.photoUrl, p.displayName, 40) } },
-                    modifier = Modifier.clickable { onOpenPerson(p.id) })
-                HorizontalDivider()
+        else LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 88.dp)) {
+            itemsIndexed(shown, key = { _, p -> p.id }) { i, p ->
+                // Filtering slides rows into place instead of jumping.
+                ListItem(headlineContent = { Text(p.displayName) },
+                    supportingContent = { Text(p.status.replaceFirstChar { it.uppercase() }, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    leadingContent = { Avatar(p.photoUrl, p.displayName, 40, Modifier.shared("avatar-${p.id}")) },
+                    trailingContent = { bands[p.id]?.let { BandDot(it) } },
+                    modifier = Modifier.animateItem().enterAnim(i).clickable { onOpenPerson(p.id) })
             }
         }
     }

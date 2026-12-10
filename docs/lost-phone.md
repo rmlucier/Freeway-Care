@@ -4,7 +4,7 @@ Print this and keep it with the board policy. Whoever has Supabase admin access 
 
 ## If a pastor's phone is lost or stolen
 1. **Pastor:** tell Roy right away. Then use **Google Find My Device** (google.com/android/find) to lock it, or erase it if it's not coming back.
-   - The app is already locked by fingerprint/face, hides its screens from screenshots, and signs out wipe the phone's copy.
+   - The app asks for fingerprint/face once it has been away for the pastor's chosen time (15 minutes by default), hides its screens from screenshots, and signing out wipes the phone's copy.
 2. **Roy, Supabase → SQL editor (Freeway Care project):** end every session and turn off Claude for that pastor:
    ```sql
    -- replace with the pastor's email

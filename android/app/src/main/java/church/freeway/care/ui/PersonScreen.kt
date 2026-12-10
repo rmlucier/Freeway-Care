@@ -1,6 +1,18 @@
 package church.freeway.care.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.Icon
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxState
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Column
@@ -51,14 +63,16 @@ fun PersonScreen(id: String, onNote: (String) -> Unit, onOpenPerson: (String) ->
     val p = person ?: return Centered { Text("Loading…") }
     val phone = p.s("phone_e164")
     Column {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                val nm = listOfNotNull(p.s("nickname") ?: p.s("first_name"), p.s("last_name")).joinToString(" ")
-                Avatar(p.s("photo_url"), nm, 56)
-                Text(nm, style = MaterialTheme.typography.headlineSmall)
-            }
-            listOfNotNull(p.s("path_stage"), p.s("next_step")).takeIf { it.isNotEmpty() }?.let {
-                Text(it.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
+        Column(Modifier.padding(Space.l)) {
+            val name = listOfNotNull(p.s("nickname") ?: p.s("first_name"), p.s("last_name")).joinToString(" ")
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l)) {
+                Avatar(p.s("photo_url"), name, 64, Modifier.shared("avatar-$id"))
+                Column {
+                    Text(name, style = MaterialTheme.typography.headlineSmall)
+                    listOfNotNull(p.s("path_stage"), p.s("next_step")).takeIf { it.isNotEmpty() }?.let {
+                        Text(it.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
             if (p.s("needs_care") == "true") Text("Needs care", color = MaterialTheme.colorScheme.error)
             DataRequestButton(id)
@@ -75,7 +89,10 @@ fun PersonScreen(id: String, onNote: (String) -> Unit, onOpenPerson: (String) ->
                 }) { Text("Call") }
                 OutlinedButton(onClick = { onNote(id) }) { Text("Note") }
             }
-            undo?.let { (logId, label) ->
+            // Undo slides in under the buttons and folds away after 15 s.
+            val lastUndo = remember { mutableStateOf<Pair<String, String>?>(null) }.apply { if (undo != null) value = undo }
+            androidx.compose.animation.AnimatedVisibility(undo != null) {
+                val (logId, label) = lastUndo.value ?: ("" to "")
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Text(label, style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = { scope.launch { runCatching { repo.removeContact(logId) }; undo = null; timelineKey++ } }) { Text("Undo") }
@@ -117,13 +134,7 @@ private fun TimelineTab(repo: Repo, id: String, reloadKey: Int) {
                         else -> false
                     }
                 })
-                androidx.compose.material3.SwipeToDismissBox(state, backgroundContent = {
-                    val remove = state.dismissDirection == androidx.compose.material3.SwipeToDismissBoxValue.EndToStart
-                    Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                        horizontalArrangement = if (remove) Arrangement.End else Arrangement.Start) {
-                        Text(if (remove) "Remove" else "Change", color = if (remove) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-                    }
-                }) { androidx.compose.material3.Surface { row() } }
+                SwipeToDismissBox(state, backgroundContent = { SwipeBackground(state) }) { androidx.compose.material3.Surface { row() } }
             } else row()
             HorizontalDivider()
         }
@@ -197,17 +208,16 @@ private fun AboutTab(repo: Repo, id: String) {
     }
 }
 
-/** Care: prayer, pressure points, private notes. Locked behind biometric every time; reads are audited. */
+/** Care: prayer, pressure points, private notes. Behind the app lock (own prompt in strict mode, §6); reads are audited. */
 @Composable
-private fun CareTab(repo: Repo, id: String) {
-    val ctx = LocalContext.current
-    var unlocked by remember { mutableStateOf(false) }
+private fun CareTab(repo: Repo, id: String) = SensitiveGate("Prayer, pressure points and private notes", "Open care notes") {
+    CareContent(repo, id)
+}
+
+@Composable
+private fun CareContent(repo: Repo, id: String) {
     var data by remember { mutableStateOf<Map<String, List<JsonObject>>?>(null) }
-    LaunchedEffect(unlocked) { if (unlocked) data = runCatching { repo.care(id) }.getOrDefault(emptyMap()) }
-    if (!unlocked) return Centered {
-        Text("Prayer, pressure points and private notes")
-        Button(onClick = { ctx.withBiometric("Open care notes") { unlocked = true } }, modifier = Modifier.padding(top = 12.dp)) { Text("Unlock") }
-    }
+    LaunchedEffect(id) { data = runCatching { repo.care(id) }.getOrDefault(emptyMap()) }
     val d = data ?: return Centered { Text("Loading…") }
     LazyColumn {
         item { SectionTitle("Prayer") }
@@ -238,5 +248,28 @@ private fun PromisesTab(repo: Repo, id: String) {
                     if (pr.s("status") == "open") TextButton(onClick = { scope.launch { pr.s("id")?.let { repo.markDone(it) }; reload++ } }) { Text("Done") }
                 })
         }
+    }
+}
+
+/** Swipe feedback: the colour deepens and the icon grows as you pass the threshold, with a tick of haptics when it will act. */
+@Composable
+private fun SwipeBackground(state: SwipeToDismissBoxState) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val remove = state.dismissDirection == SwipeToDismissBoxValue.EndToStart
+    val armed = state.targetValue != SwipeToDismissBoxValue.Settled
+    LaunchedEffect(armed) { if (armed) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) }
+    val cs = MaterialTheme.colorScheme
+    val bg by animateColorAsState(when {
+        !armed -> cs.surfaceContainerHigh
+        remove -> cs.errorContainer
+        else -> cs.primaryContainer
+    }, tween(Motion.SHORT), label = "swipeBg")
+    val scale by animateFloatAsState(if (armed) 1.15f else 0.85f, tween(Motion.SHORT), label = "swipeIcon")
+    val fg = if (remove) cs.onErrorContainer else cs.onPrimaryContainer
+    Row(Modifier.fillMaxSize().background(bg).padding(horizontal = Space.xl), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        horizontalArrangement = if (remove) Arrangement.End else Arrangement.Start) {
+        Icon(if (remove) Icons.Filled.Delete else Icons.Filled.Edit, contentDescription = null, tint = fg,
+            modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale })
+        Text(if (remove) "Remove" else "Change", color = fg, modifier = Modifier.padding(start = Space.s))
     }
 }

@@ -15,6 +15,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +52,8 @@ fun SetupScreen(isStaff: Boolean, onSignOut: () -> Unit, isFamily: Boolean = fal
     val contactsOn = remember(tick) { Capture.granted(ctx, Manifest.permission.READ_CONTACTS) }
 
     Column(Modifier.verticalScroll(rememberScrollState())) {
+        LockSetting()
+        HorizontalDivider()
         if (!isStaff) {
             SectionTitle("Notice who texts you")
             Item("Incoming texts", "Who texted and when, from Messages notifications (SMS and RCS). Never the message. Group chats are ignored.",
@@ -185,4 +188,24 @@ internal suspend fun myChurch(ctx: android.content.Context): String? {
     val sb = ctx.app.supabase
     val me = sb.auth.currentUserOrNull()?.id ?: return null
     return sb.from("pastors").select { filter { eq("id", me) } }.decodeList<JsonObject>().firstOrNull()?.s("church_id")
+}
+
+/** How long Freeway Care can be off the screen before it asks for fingerprint/face again (§6). */
+@Composable
+private fun LockSetting() {
+    val min by church.freeway.care.auth.AppLock.timeoutMin.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    SectionTitle("App lock")
+    ListItem(headlineContent = { Text("Ask for fingerprint") },
+        supportingContent = { Text((church.freeway.care.auth.AppLock.OPTIONS.firstOrNull { it.first == min }?.second ?: "After $min minutes") +
+            " away from the app. Screenshots stay blocked." + if (min == 0) " Prayer and Care also ask every time." else "") },
+        trailingContent = { androidx.compose.foundation.layout.Box {
+            OutlinedButton(onClick = { open = true }) { Text("Change") }
+            androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                church.freeway.care.auth.AppLock.OPTIONS.forEach { (m, label) ->
+                    androidx.compose.material3.DropdownMenuItem(text = { Text(label) },
+                        onClick = { church.freeway.care.auth.AppLock.setTimeout(m); open = false })
+                }
+            }
+        } })
 }

@@ -1,6 +1,22 @@
 package church.freeway.care.ui
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,10 +59,15 @@ fun TodayScreen(onOpenPerson: (String) -> Unit, onNote: (String) -> Unit, onSumm
     }
     val list = items
     Column {
-    androidx.compose.foundation.layout.Row {
-        if (onSummary != null) TextButton(onClick = onSummary, modifier = Modifier.padding(start = 8.dp)) { Text("This week's summary") }
-        if (onEvents != null) TextButton(onClick = onEvents) { Text("Events") }
-        if (onCareTasks != null) TextButton(onClick = onCareTasks) { Text("Care tasks") }
+    // One-tap shortcuts, scrollable so they never wrap.
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Space.m, vertical = Space.xs),
+        horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+        if (onSummary != null) AssistChip(onClick = onSummary, label = { Text("This week") },
+            leadingIcon = { Icon(Icons.Filled.Info, null, Modifier.size(AssistChipDefaults.IconSize)) })
+        if (onEvents != null) AssistChip(onClick = onEvents, label = { Text("Events") },
+            leadingIcon = { Icon(Icons.Filled.DateRange, null, Modifier.size(AssistChipDefaults.IconSize)) })
+        if (onCareTasks != null) AssistChip(onClick = onCareTasks, label = { Text("Care tasks") },
+            leadingIcon = { Icon(Icons.Filled.CheckCircle, null, Modifier.size(AssistChipDefaults.IconSize)) })
     }
     OrientationCards()
     MyCircleCards()
@@ -57,14 +78,17 @@ fun TodayScreen(onOpenPerson: (String) -> Unit, onNote: (String) -> Unit, onSumm
     when {
         error != null && list == null -> Centered { Text(error!!); TextButton(onClick = { reload++ }) { Text("Try again") } }
         list == null -> Centered { Text("Loading…") }
-        list.isEmpty() -> Centered { Text("Nobody needs you today. Rest is part of the work.") }
-        else -> LazyColumn(Modifier.padding(horizontal = 12.dp)) {
+        list.isEmpty() -> Centered { Text("Nobody needs you today. Rest is part of the work.", style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        else -> LazyColumn(Modifier.padding(horizontal = Space.m), contentPadding = PaddingValues(bottom = 88.dp)) {
             val pinned = list.filter { it.s("section") == "pinned" }
             val today = list.filter { it.s("section") == "today" }
-            if (pinned.isNotEmpty()) item { SectionTitle("Waiting on you") }
-            items(pinned, key = { "p" + it.s("person_id") }) { TodayCard(it, pinned = true, repo, onOpenPerson, onNote) { reload++ } }
-            if (today.isNotEmpty()) item { SectionTitle("Today") }
-            items(today, key = { "t" + it.s("person_id") }) { TodayCard(it, pinned = false, repo, onOpenPerson, onNote) { reload++ } }
+            if (pinned.isNotEmpty()) item(key = "h-pinned") { SectionTitle("Waiting on you") }
+            itemsIndexed(pinned, key = { _, r -> "p" + r.s("person_id") }) { i, r ->
+                Box(Modifier.animateItem().enterAnim(i)) { TodayCard(r, pinned = true, repo, onOpenPerson, onNote) { reload++ } } }
+            if (today.isNotEmpty()) item(key = "h-today") { SectionTitle("Today") }
+            itemsIndexed(today, key = { _, r -> "t" + r.s("person_id") }) { i, r ->
+                Box(Modifier.animateItem().enterAnim(pinned.size + i)) { TodayCard(r, pinned = false, repo, onOpenPerson, onNote) { reload++ } } }
         }
     }
     }
@@ -79,14 +103,25 @@ private fun TodayCard(item: JsonObject, pinned: Boolean, repo: Repo, onOpenPerso
     val suggest = item.s("suggest") ?: "text"
     var phone by remember { mutableStateOf<String?>(null) }
     var doNotText by remember { mutableStateOf(false) }
-    LaunchedEffect(id) { ctx.app.db.people().get(id)?.let { phone = it.phoneE164; doNotText = it.doNotText } }
-    Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        Column(Modifier.padding(16.dp)) {
-            TextButton(onClick = { onOpenPerson(id) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
-                Text(item.s("name") ?: "", style = MaterialTheme.typography.titleMedium)
+    var photo by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(id) { ctx.app.db.people().get(id)?.let { phone = it.phoneE164; doNotText = it.doNotText; photo = it.photoUrl } }
+    val name = item.s("name") ?: ""
+    // Whole card opens the person: one tap instead of hunting for the name.
+    ElevatedCard(onClick = { onOpenPerson(id) }, modifier = Modifier.fillMaxWidth().padding(vertical = Space.xs + 2.dp)) {
+        Column(Modifier.padding(Space.l)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+                Avatar(photo, name, 40, Modifier.shared("avatar-$id"))
+                Column {
+                    Text(name, style = MaterialTheme.typography.titleMedium)
+                    Text(item.s("reason") ?: "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
-            Text(item.s("reason") ?: "", style = MaterialTheme.typography.bodyMedium)
-            item.s("opener")?.let { Text("“$it”", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp)) }
+            item.s("opener")?.let {
+                Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth().padding(top = Space.m)) {
+                    Text("“$it”", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(Space.m))
+                }
+            }
             Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val canText = phone != null && !doNotText && suggest != "call"
                 val call: @Composable () -> Unit = {

@@ -321,7 +321,11 @@ RLS on every table, per §4.
 - Supabase encryption at rest + TLS in transit (built in).
 - RLS: sensitive tables readable only by `author_pastor` and pastors in `shared_with`.
 - Each pastor's Claude connector token acts *as that pastor*, so Claude sees exactly what that pastor can see, nothing more.
-- Biometric lock on app open and on the Care tab.
+- **App lock (changed 2026-12-10):** the app asks for fingerprint/face (or the phone PIN) when it opens and again after it has been away from the screen for a set time. Each pastor picks the time in Setup: *Immediately*, *5 min*, *15 min* (default) or *1 hour*. Before this change it locked on every background, which meant a fingerprint every time a pastor tapped Text, sent the message, and came back.
+  - Unlocking the app also opens Prayer and the Care tab for that session (one prompt, not three). In *Immediately* mode they still ask every time, as before.
+  - The timer uses the phone's uptime clock and boot count, so changing the phone's time or restarting it can't skip the lock. If Android closes the app in the background, the same window applies when it reopens.
+  - Unchanged: screenshots and the recent-apps preview stay blocked (FLAG_SECURE); signing out wipes the phone copy; every sensitive read is still in `audit_log`.
+  - Trade-off for the board: for up to the chosen time after use, someone holding an *unlocked* phone could open care notes without a fingerprint. The phone's own screen lock is the guard in that window. A pastor who wants the old behaviour picks *Immediately*.
 - `audit_log` records every read/write of sensitive tables (who, when, via app or Claude).
 - Supabase dashboard access: Roy only, with 2FA.
 
@@ -718,7 +722,7 @@ Claude never writes vibe checks. A vibe is a human tap.
    - Header: photo, name, household, phone buttons, path stage + next step.
    - **Timeline** (default tab): everything in date order.
    - **About**: Family · Work · Goals · Dreams · Bible · Gifts · Interests · Groups · Connections.
-   - **Care** (locked behind biometric tap): Prayer · Pressure points · Private notes · Share toggles.
+   - **Care** (behind the app lock, §6; its own biometric tap in *Immediately* mode): Prayer · Pressure points · Private notes · Share toggles.
    - **Promises**.
 5. **Prayer** — open requests by check-back date; Answered → "How did God provide?" → testimony permission. Also an *Answered* tab to scroll back through.
 6. **Promises** — open, by due date. One tap to mark done.
@@ -738,7 +742,7 @@ Claude never writes vibe checks. A vibe is a human tap.
 - **Closing the gap on "Waiting on you":** a waiting card clears when (a) the pastor taps Text/Call for that person in the app, (b) the pastor taps **Replied ✓** on the card (logs `waiting_cleared` as an outbound contact), or (c) a call is logged. Otherwise it stays pinned, so a reply sent outside the app can leave someone falsely "waiting" until cleared by hand.
 - Share target: share a conversation → logs a contact.
 - Offline-first: Room DB, sync via WorkManager.
-- Biometric on open and on the Care tab.
+- Biometric on open and after the chosen time away (§6); Care tab and Prayer follow the app lock.
 
 ### Notifications (few, on purpose)
 - **7:00** — "Today: Mark, Dave, Jim" (one notification, tap opens Today).
