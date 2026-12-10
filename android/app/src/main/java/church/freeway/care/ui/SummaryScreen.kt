@@ -33,14 +33,19 @@ fun SummaryScreen() {
             ctx.app.supabase.from("weekly_summaries").select { order("week_of", Order.DESCENDING); limit(4) }.decodeList<JsonObject>()
         }.getOrDefault(emptyList())
     }
-    val r = rows ?: return Centered { Text("Loading…") }
-    val latestWeek = r.firstOrNull()?.s("week_of") ?: return Centered { Text("No summary yet. Claude writes one Wednesday morning.") }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
-        r.filter { it.s("week_of") == latestWeek }.sortedBy { it.s("pastor_id") == null }.forEach { s ->
-            Text(if (s.s("pastor_id") == null) "Church" else "You", style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary)
-            Markdownish(s.s("body_md") ?: "")
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+        CommsWeekCard()
+        val r = rows
+        val latestWeek = r?.firstOrNull()?.s("week_of")
+        when {
+            r == null -> Text("Loading…")
+            latestWeek == null -> Text("No summary yet. Claude writes one Wednesday morning.", Modifier.padding(vertical = 12.dp))
+            else -> r.filter { it.s("week_of") == latestWeek }.sortedBy { it.s("pastor_id") == null }.forEach { s ->
+                Text(if (s.s("pastor_id") == null) "Church" else "You", style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary)
+                Markdownish(s.s("body_md") ?: "")
+                HorizontalDivider(Modifier.padding(vertical = 12.dp))
+            }
         }
         BoardSnapshotCard()
     }

@@ -150,6 +150,7 @@ fun HomeScreen() {
                 navigationIcon = { if (nav.previousBackStackEntry != null && route !in TOP_ROUTES) TextButton(onClick = { nav.popBackStack() }) { Text("Back") } },
                 actions = {
                     if ((role == "admin" || family) && !route.startsWith("batch")) TextButton(onClick = { nav.navigate("batches") }) { Text("Batches") }
+                    if (staff && route != "summary") TextButton(onClick = { nav.navigate("summary") }) { Text("This week") }
                     if (!staff && !family && route != "rings") TextButton(onClick = { nav.navigate("rings") }) { Text("Rings") }
                     if (!route.startsWith("setup")) TextButton(onClick = { nav.navigate("setup") }) { Text("Setup") }
                 })

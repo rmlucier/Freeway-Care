@@ -64,3 +64,14 @@ Connectors: Freeway Care (a token for each pastor's task) and Block Scheduling. 
 
 **Monday 7:00, kids/youth pastors (their own Claude): parent cue reminder**
 > Use Freeway Care. Ask me what kids learned Sunday (story, big idea, one question), call create_parent_cue, write a short varied text per family with the child's name and the question, add_parent_cue_drafts, then finish_parent_cue.
+
+**Monday 6:00: week's comms plan (Roy's Claude)**
+> Use Freeway Care. Call get_comms_week. Build this week's plan: the big-message angle (which week of it this is), the email theme, the one priority event for personal invites, and a church-wide text only if something needs action. Tell me privately what's working in email (story-led vs event-led). Save with plan_comms_week.
+
+**Tuesday 6:00: Thursday email draft (Roy's Claude)**
+> Use Freeway Care. Call get_comms_week and testimony_candidates. Draft the Thursday email in my voice with draft_email: 150–250 words, one story (named only if testimony-OK), one next step, {calendar} for the calendar link, a subject that names the one specific thing. I'll approve it in the app and paste it into PCO People.
+
+**Saturday 7:00: stage line (Roy's Claude)**
+> Use Freeway Care. Call get_comms_week and draft one sentence for Sunday's stage with one action, using draft_stage_line. The big message, or something this Sunday or needing action this week. Never a list.
+
+Before any church-wide text about an event, ask Claude for broadcast_exclusions and take those people off the list: personal invites win.

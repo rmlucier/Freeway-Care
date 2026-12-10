@@ -455,3 +455,27 @@ Deno.test("Leader care, thank-you batch, board snapshot", async () => {
     await sql`delete from batches where occasion = 'leader_thankyou'`; await sql`delete from board_snapshots`;
   }
 });
+
+Deno.test("Comms rhythm: big message, plan, email and stage checks, Claude can't send", async () => {
+  try {
+    const month = new Date().toISOString().slice(0, 10);
+    assert(!(await call("roy", "set_big_message", { month, message: "Breakthrough Month", series: "Breakthrough" })).isError);
+    assert((await call("elissa", "set_big_message", { month, message: "x" })).isError, "admin only");
+    const g = await call("roy", "get_comms_week", {});
+    assert(!g.isError && g.data.data.week_of, g.text);
+    assert(!(await call("roy", "plan_comms_week", { big_message_angle: "Pray bold this week", email_theme: "answered prayer" })).isError);
+    const bad = await call("roy", "draft_email", { subject: "Freeway Weekly", body_md: "Hi all.", kind: "event" });
+    assert(bad.isError && /generic/.test(bad.text), bad.text);
+    const body = "Friends, " + Array(170).fill("story").join(" ") + "\nOne next step: reply to my text this week. Everything else is on the calendar: {calendar}";
+    const ok = await call("roy", "draft_email", { subject: "What 40 of you are praying for", body_md: body, kind: "story" });
+    assert(!ok.isError, ok.text);
+    assert((await call("roy", "draft_stage_line", { line: "Camp; breakfast; serve team; kids night. Sign up. Now. Today." })).isError);
+    assert(!(await call("roy", "draft_stage_line", { line: "If you want to be part of Breakthrough Month, you'll get a text from me this week, just reply." })).isError);
+    const [w] = await sql`select email_status from comms_weeks`;
+    assertEquals(w.email_status, "draft", "Claude never approves or sends the email");
+    assert(!(await call("roy", "record_email_stats", { week: month, recipients: 200, opens: 90, clicks: 12 })).isError);
+    assert(!(await call("roy", "testimony_candidates", {})).isError);
+  } finally {
+    await sql`delete from comms_weeks`; await sql`delete from comms_months`;
+  }
+});
