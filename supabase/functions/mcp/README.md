@@ -30,3 +30,7 @@ insert into pco_import_allowlist (church_id, pco_id, label)
 select id, '12345678', 'Dave' from churches;
 ```
 Empty allowlist = import everyone.
+
+## Muse signals (write-only)
+Mint a Muse token (SQL editor, prod): `select issue_muse_token('Muse', (select id from churches limit 1));`
+Muse's connector URL: `https://advzcmzrkqqxwlgluiws.supabase.co/functions/v1/mcp/<fwm_ token>`. It sees one tool, `add_signal` (name, event type, date, link). Nothing it sends is used until Roy confirms the person (app Today card, or `confirm_signal` in Claude).

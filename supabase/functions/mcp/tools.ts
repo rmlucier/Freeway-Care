@@ -1998,6 +1998,35 @@ const integrationTools: Tool[] = [
   },
 ];
 
+// ── Muse signals (§10): pending until the admin confirms the person ──
+const signalTools: Tool[] = [
+  {
+    name: "list_pending_signals",
+    description: "Life events Muse noticed (who, type, date, link), waiting for the admin to confirm the person. Suggest who it is; confirm only after the pastor agrees.",
+    inputSchema: obj({}), annotations: { readOnlyHint: true },
+    run: async (tx) => tx`select s.id, s.name, s.event_type, s.event_date, s.source_url,
+        concat_ws(' ', p.first_name, p.last_name) as suggested_person, s.created_at
+      from pending_signals s left join people p on p.id = s.suggested_person_id where s.status = 'pending' order by s.created_at`,
+  },
+  {
+    name: "confirm_signal",
+    description: "Admin: confirm a pending signal is this person (default: the suggested match). It becomes a life event on their timeline and can drive a pick.",
+    inputSchema: obj({ signal_id: { type: "string" }, person: P }, ["signal_id"]),
+    run: async (tx, a) => {
+      const id = str(a, "signal_id")!; if (!UUID.test(id)) throw new ToolError("signal_id from list_pending_signals.");
+      const who = a.person ? (await person(tx, str(a, "person"))).id : null;
+      const [{ le }] = await tx`select confirm_signal(${id}, ${who}) as le`;
+      return { life_event: le };
+    },
+  },
+  {
+    name: "dismiss_signal",
+    description: "Admin: drop a pending signal that's wrong or not ours to act on. It is kept as dismissed, not used.",
+    inputSchema: obj({ signal_id: { type: "string" } }, ["signal_id"]),
+    run: async (tx, a) => { await tx`select dismiss_signal(${str(a, "signal_id")})`; return { ok: true }; },
+  },
+];
+
 // ── Leader care (§10d.7) and the board snapshot (§10d.8) ──
 const leaderTools: Tool[] = [
   {
@@ -2244,4 +2273,4 @@ const familyTools: Tool[] = [
   },
 ];
 
-export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools, ...careTools, ...ringTools, ...networkTools, ...eventTools, ...circleTools, ...prayerTeamTools, ...leaderTools, ...commsTools, ...pushTools, ...integrationTools, ...familyTools];
+export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools, ...careTools, ...ringTools, ...networkTools, ...eventTools, ...circleTools, ...prayerTeamTools, ...leaderTools, ...commsTools, ...pushTools, ...integrationTools, ...signalTools, ...familyTools];

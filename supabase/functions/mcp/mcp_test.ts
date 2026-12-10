@@ -549,3 +549,26 @@ Deno.test("Integrations: calendar meetings, board items, PCO guest workflow", as
     await sql`update churches set pco_guest_workflow_id = null`;
   }
 });
+
+Deno.test("Muse token: only add_signal, write-only; admin confirms", async () => {
+  const [{ t }] = await sql`select issue_muse_token('Muse test', '00000000-0000-0000-0000-00000000c001') as t`;
+  try {
+    const list = (await rpc(t, "tools/list")).body.result.tools;
+    assertEquals(list.map((x: { name: string }) => x.name), ["add_signal"]);
+    const bad = await rpc(t, "tools/call", { name: "add_signal", arguments: { name: "Pete Practice", event_type: "new_job", post_text: "secret stuff" } });
+    assert(bad.body.result.isError, "extra fields refused");
+    assertEquals((await rpc(t, "tools/call", { name: "search_people", arguments: { query: "Pete" } })).body.error.code, -32602);
+    const ok = await rpc(t, "tools/call", { name: "add_signal", arguments: { name: "Pete Practice", event_type: "new_job", event_date: "2026-12-01", source_url: "https://example.test/p/1" } });
+    assert(!ok.body.result.isError, JSON.stringify(ok.body));
+    const p = await call("roy", "list_pending_signals");
+    assertEquals(p.data[0].suggested_person, "Pete Practice", p.text);
+    assert((await call("elissa", "list_pending_signals")).data.length === 0, "admin only");
+    const c = await call("roy", "confirm_signal", { signal_id: p.data[0].id });
+    assert(!c.isError, c.text);
+    const [le] = await sql`select source, source_url from life_events where id = ${c.data.life_event}`;
+    assertEquals(le.source, "muse");
+  } finally {
+    await sql`delete from life_events where source = 'muse'`; await sql`delete from pending_signals`;
+    await sql`delete from mcp_tokens where kind = 'muse'`;
+  }
+});
