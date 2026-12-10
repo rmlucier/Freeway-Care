@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ProcessLifecycleOwner
 import church.freeway.care.auth.AppLock
@@ -17,6 +18,8 @@ class MainActivity : FragmentActivity() {
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         ProcessLifecycleOwner.get().lifecycle.addObserver(AppLock)
         handle(intent)
+        // Draw under the system bars; each screen picks light or dark status-bar icons (see StatusBarIcons).
+        enableEdgeToEdge()
         setContent { FreewayCareRoot(onUnlock = { AppLock.prompt(this) }) }
     }
 
