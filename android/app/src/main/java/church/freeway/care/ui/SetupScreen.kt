@@ -95,6 +95,7 @@ fun SetupScreen(isStaff: Boolean, onSignOut: () -> Unit, isFamily: Boolean = fal
             TextButton(onClick = { onAdmin("datarequests") }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Data requests") }
             TextButton(onClick = { onAdmin("audit") }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Audit log") }
             ConnectMuse()
+            MusePeopleList()
             HorizontalDivider()
         }
         TextButton(onClick = onSignOut, modifier = Modifier.padding(16.dp)) { Text("Sign out (wipes this phone's copy)") }
