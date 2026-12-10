@@ -29,6 +29,14 @@ const fake: FetchFn = (url) => {
     return ok({ data: [{ id: "G1", type: "Group", attributes: { name: "Men's Breakfast", archived_at: null } },
                        { id: "G9", type: "Group", attributes: { name: "Old Group", archived_at: "2025-01-01T00:00:00Z" } }], links: {} });
   }
+  if (url.includes("/team_positions")) {
+    return ok({ data: [{ id: "P1", type: "TeamPosition", attributes: { name: "Front door" } },
+                       { id: "P2", type: "TeamPosition", attributes: { name: "Coffee" } }], links: {} });
+  }
+  if (url.includes("/person_team_position_assignments")) {
+    return ok({ data: (groupMembers.TEAM ?? []).flatMap((pid) => ["P1", "P2"].map((pos) => ({ id: `A${pid}${pos}`, type: "PersonTeamPositionAssignment",
+      attributes: {}, relationships: { person: { data: { id: pid, type: "Person" } }, team_position: { data: { id: pos, type: "TeamPosition" } } } }))), links: {} });
+  }
   if (url.includes("/services/v2/teams/")) {
     return ok({ data: (groupMembers.TEAM ?? []).map((pid) => ({ id: pid, type: "Person", attributes: {} })), links: {} });
   }
@@ -279,6 +287,8 @@ Deno.test("groups and serve teams sync from PCO and put members in the care pool
   assertEquals(g.kind, "mens");
   assertEquals(g.leader_person_id, (await person("T1")).id);
   assertEquals((await sql`select kind from groups where pco_group_id = 'svc:S1'`)[0].kind, "serve_team");
+  assertEquals((await sql`select gm.role from group_members gm join groups g on g.id = gm.group_id where g.pco_group_id = 'svc:S1'`)[0].role,
+    "Front door, Coffee", "Services positions saved as the role");
   assertEquals([await pool("T1"), await pool("T2"), await pool("T3")], [true, true, true]);
   // T3 leaves the group in PCO → removed on next sync, and out of the pool again
   groupMembers = { G1: ["T1"], TEAM: ["T2"] };
