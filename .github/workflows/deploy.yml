@@ -43,6 +43,13 @@ jobs:
       - name: Deploy invite API
         if: steps.gate.outputs.go == 'true' && hashFiles('supabase/functions/invite/index.ts') != ''
         run: supabase functions deploy invite --use-api --yes
+      - name: Password reset email shows a code (the app has no web page for a reset link)
+        if: steps.gate.outputs.go == 'true'
+        run: |
+          jq -n '{mailer_subjects_recovery: "Your Freeway Care reset code",
+                  mailer_templates_recovery_content: "<h2>Freeway Care</h2><p>Your code to reset your password:</p><p style=\"font-size:24px\"><b>{{ .Token }}</b></p><p>Type it in the app. If you did not ask for this, ignore this email.</p>"}' > /tmp/auth.json
+          curl -sf -X PATCH "https://api.supabase.com/v1/projects/$SUPABASE_PROJECT_REF/config/auth" \
+            -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" -d @/tmp/auth.json -o /dev/null
       - uses: actions/setup-java@v4
         if: steps.gate.outputs.go == 'true'
         with: { distribution: temurin, java-version: 17 }

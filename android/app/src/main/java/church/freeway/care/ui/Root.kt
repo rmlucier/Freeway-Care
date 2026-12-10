@@ -73,6 +73,8 @@ fun LoginScreen() {
     var password by remember { mutableStateOf("") }   // not saveable: never written to the saved-state bundle
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var forgot by rememberSaveable { mutableStateOf(false) }
+    if (forgot) { ForgotPassword(email, onDone = { forgot = false }); return }
     Centered {
         Text("Freeway Care", style = MaterialTheme.typography.headlineMedium)
         OutlinedTextField(email, { email = it.trim() }, label = { Text("Email") }, singleLine = true,
@@ -94,6 +96,56 @@ fun LoginScreen() {
                 } finally { busy = false }
             }
         }) { Text("Sign in") }
+        androidx.compose.material3.TextButton(onClick = { forgot = true }) { Text("Forgot password?") }
+    }
+}
+
+/** Reset by emailed code (the recovery email template shows {{ .Token }}; set by deploy.yml), then a new password. */
+@Composable
+fun ForgotPassword(startEmail: String, onDone: () -> Unit) {
+    val app = LocalContext.current.app
+    val scope = rememberCoroutineScope()
+    var email by rememberSaveable { mutableStateOf(startEmail) }
+    var sent by rememberSaveable { mutableStateOf(false) }
+    var code by remember { mutableStateOf("") }
+    var pw by remember { mutableStateOf("") }   // never saveable
+    var msg by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    Centered {
+        Text("Reset password", style = MaterialTheme.typography.headlineMedium)
+        OutlinedTextField(email, { email = it.trim() }, label = { Text("Email") }, singleLine = true, enabled = !sent,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth().padding(top = 24.dp))
+        if (!sent) {
+            Button(enabled = !busy && email.contains("@"), modifier = Modifier.padding(top = 16.dp), onClick = {
+                busy = true; msg = null
+                scope.launch {
+                    try { app.supabase.auth.resetPasswordForEmail(email); sent = true; msg = "Check your email for a code." }
+                    catch (e: Exception) { msg = "Couldn't send the code. Wait a minute and try again." }
+                    finally { busy = false }
+                }
+            }) { Text("Email me a code") }
+        } else {
+            OutlinedTextField(code, { code = it.filter(Char::isDigit) }, label = { Text("Code from the email") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            OutlinedTextField(pw, { pw = it }, label = { Text("New password (8+ characters)") }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            Button(enabled = !busy && code.length >= 6 && pw.length >= 8, modifier = Modifier.padding(top = 16.dp), onClick = {
+                busy = true; msg = null
+                scope.launch {
+                    try {
+                        app.supabase.auth.verifyEmailOtp(type = io.github.jan.supabase.auth.OtpType.Email.RECOVERY, email = email, token = code)
+                        app.supabase.auth.updateUser { password = pw }
+                        pw = ""; code = ""
+                        AppLock.unlockAfterSignIn()
+                        SyncScheduler.syncNow(app)
+                    } catch (e: Exception) { msg = "That code didn't work. Check it, or go back and send a new one." }
+                    finally { busy = false }
+                }
+            }) { Text("Set password and sign in") }
+        }
+        msg?.let { Text(it, modifier = Modifier.padding(top = 8.dp)) }
+        androidx.compose.material3.TextButton(onClick = onDone) { Text("Back to sign in") }
     }
 }
 
