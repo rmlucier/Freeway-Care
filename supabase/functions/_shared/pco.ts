@@ -144,6 +144,10 @@ export async function syncPco(sql: Sql, churchId: string, creds: PcoCreds, fetch
           }
 
           if (!cur && inactive) { r.skipped++; return; }   // never import people PCO already marks inactive
+          if (!cur) {   // a person whose data was deleted on request never comes back
+            const [gone] = await tx`select 1 from deleted_people where church_id = ${churchId} and pco_id_hash = pco_hash(${p.id})`;
+            if (gone) { r.skipped++; return; }
+          }
           if (!cur) {
             const assigned = pastors.find((x) => x.gender === vals.gender)?.id ?? null;
             const status = /member/i.test(membership) ? "member" : "guest";

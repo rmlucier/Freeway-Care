@@ -581,3 +581,18 @@ Deno.test("Muse token: only add_signal, write-only; admin confirms", async () =>
     await sql`delete from mcp_tokens where kind = 'muse'`;
   }
 });
+
+Deno.test("Data requests: Claude logs, admin lists, summary never has ratings, Claude cannot delete", async () => {
+  const r = await call("elissa", "log_data_request", { person: "Paula Practice", kind: "view" });
+  assert(!r.isError, r.text);
+  assert((await call("elissa", "list_data_requests")).isError, "admin only");
+  const l = await call("roy", "list_data_requests");
+  assert(l.data.some((x: { id: string }) => x.id === r.data.request_id));
+  const s = await call("roy", "data_request_summary", { request_id: r.data.request_id });
+  assert(!s.isError, s.text);
+  assert(!/care_level|thriving|ring/i.test(JSON.stringify(s.data)), "no ratings");
+  const a = await call("roy", "audit_log", { days: 1, sensitive_only: true });
+  assert(a.data.some((x: { what: string }) => x.what === "data request summary"));
+  assert(!tools.some((t) => /delete|complete_data/.test(t.name)), "no tool deletes a person");
+  await sql`delete from data_requests where id = ${r.data.request_id}`;
+});

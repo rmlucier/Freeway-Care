@@ -53,6 +53,7 @@ fun PersonScreen(id: String, onNote: (String) -> Unit, onOpenPerson: (String) ->
                 Text(it.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
             }
             if (p.s("needs_care") == "true") Text("Needs care", color = MaterialTheme.colorScheme.error)
+            DataRequestButton(id)
             PersonCareLevel(id, isPastor = true, onOpenPerson = onOpenPerson)
             PersonRing(id, isPastor = true)
             LastMetRow(id, onNote = onNote)

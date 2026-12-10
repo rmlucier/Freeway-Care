@@ -2284,4 +2284,44 @@ const familyTools: Tool[] = [
   },
 ];
 
-export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools, ...careTools, ...ringTools, ...networkTools, ...eventTools, ...circleTools, ...prayerTeamTools, ...leaderTools, ...commsTools, ...pushTools, ...integrationTools, ...signalTools, ...familyTools];
+// ── Step 24: data requests + audit log (SPEC §7, §9 screen 10) ─────────────────
+const dataRequestTools: Tool[] = [
+  {
+    name: "log_data_request",
+    description: "A person asked to see what the church keeps about them (view) or to have it deleted (delete). Logs the request for the admin; deletion happens within 7 days, in the app, by the admin. Claude never deletes people.",
+    inputSchema: obj({ person: P, kind: { type: "string", enum: ["view", "delete"] }, note: { type: "string", maxLength: 300 } }, ["person", "kind"]),
+    run: async (tx, a) => {
+      const p = await person(tx, str(a, "person"));
+      const kind = oneOf(a, "kind", ["view", "delete"] as const, true);
+      const [{ id }] = await tx`select request_data(${p.id}, ${kind}, ${str(a, "note", false)}) as id`;
+      return { request_id: id, person: p.name, kind, next: kind === "delete" ? "Roy completes it in the app within 7 days." : "Roy prepares a summary to go over with them." };
+    },
+  },
+  {
+    name: "list_data_requests",
+    description: "Admin: open data requests (and ones finished in the last 90 days), with due dates and overdue flags.",
+    inputSchema: obj({ include_all: { type: "boolean" } }), annotations: { readOnlyHint: true },
+    run: async (tx, a) => tx`select * from list_data_requests(${a.include_all === true})`,
+  },
+  {
+    name: "data_request_summary",
+    description: "Admin: for a 'view' request, the facts and counts kept about the person, to go over with them. Never ratings, never sensitive text. The read is audited.",
+    inputSchema: obj({ request_id: { type: "string" } }, ["request_id"]),
+    run: async (tx, a) => {
+      const id = str(a, "request_id")!; if (!UUID.test(id)) throw new ToolError("request_id from list_data_requests.");
+      return (await tx`select data_request_summary(${id}) as s`)[0].s;
+    },
+  },
+  {
+    name: "audit_log",
+    description: "Admin: who read or changed what, when, and whether through the app, Claude, or the system. No content. Optional: days (default 7), person, sensitive_only.",
+    inputSchema: obj({ days: { type: "integer", minimum: 1, maximum: 365 }, person: P, sensitive_only: { type: "boolean" } }),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => {
+      const who = a.person ? (await person(tx, str(a, "person"))).id : null;
+      return tx`select * from audit_feed(${Number(a.days ?? 7)}, ${who}, ${a.sensitive_only === true})`;
+    },
+  },
+];
+
+export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools, ...careTools, ...ringTools, ...networkTools, ...eventTools, ...circleTools, ...prayerTeamTools, ...leaderTools, ...commsTools, ...pushTools, ...integrationTools, ...signalTools, ...dataRequestTools, ...familyTools];
