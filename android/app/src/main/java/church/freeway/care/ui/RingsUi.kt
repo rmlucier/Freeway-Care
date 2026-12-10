@@ -116,7 +116,7 @@ private val VIEWS = listOf("Rings", "Moving out", "Moving in", "Disagree")
 
 /** Rings dashboard (§8c), pastors and staff. Dots are colored by Care Level band so both ratings read at once. */
 @Composable
-fun RingsScreen(onOpenPerson: ((String) -> Unit)?, onVibe: () -> Unit) {
+fun RingsScreen(onOpenPerson: ((String) -> Unit)?, onVibe: () -> Unit, onNetwork: () -> Unit = {}) {
     val ctx = LocalContext.current
     val repo = remember { RingRepo(ctx) }
     var all by remember { mutableStateOf<List<Ring>?>(null) }
@@ -132,6 +132,7 @@ fun RingsScreen(onOpenPerson: ((String) -> Unit)?, onVibe: () -> Unit) {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             VIEWS.forEachIndexed { i, v -> FilterChip(selected = view == i, onClick = { view = i }, label = { Text(v) }) }
+            OutlinedButton(onClick = onNetwork) { Text("Network") }
             OutlinedButton(onClick = onVibe) { Text("Vibe check") }
         }
         when (view) {

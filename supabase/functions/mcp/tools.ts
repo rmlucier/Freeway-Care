@@ -888,12 +888,13 @@ const summaryTools: Tool[] = [
     inputSchema: obj({ scope: { type: "string", enum: ["me", "church"] } }),
     annotations: { readOnlyHint: true },
     run: async (tx, a, c) => {
-      if ((oneOf(a, "scope", ["me", "church"], false) ?? "me") === "me") return (await tx`select weekly_summary_data() as d`)[0].d;
+      const intros = await tx`select person, introduce_name as introduce_to, reasons from suggest_introductions(null, 3)`;
+      if ((oneOf(a, "scope", ["me", "church"], false) ?? "me") === "me") return { ...(await tx`select weekly_summary_data() as d`)[0].d, introductions: intros };
       if (c.role !== "admin") throw new ToolError("The church-wide summary is for the admin pastor.");
       const ps = await tx`select id from pastors where church_id = my_church_id() and role in ('admin','pastor') order by name`;
       const out = [];
       for (const p of ps) out.push((await tx`select weekly_summary_data(${p.id}::uuid) as d`)[0].d);
-      return { pastors: out };
+      return { pastors: out, introductions: intros };
     },
   },
   {
@@ -1146,4 +1147,87 @@ const ringTools: Tool[] = [
   },
 ];
 
-export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools, ...careTools, ...ringTools];
+// ── Network view (§8b): who's mentoring whom, who's out of reach, introductions, next steps. ──
+const NEXT_STEP: Record<string, string> = {
+  guest: "a second visit and a real conversation; invite to lunch after church",
+  connect: "join a small group or a serve team",
+  cultivate: "a Paul (mentor) or the next class",
+  contribute: "lead something small, or be a Paul to someone",
+  lead: "raise up the next leader (2 Tim 2:2)",
+};
+const networkTools: Tool[] = [
+  {
+    name: "network_overview",
+    description: `How the church is being knit together: Paul → Timothy generations, available Pauls (Care Level 9–10, under 2 Timothys), mentorship counts (active, proposed, stalled, new this week), and out-of-reach count with men/women and the first three. ${NEVER}`,
+    inputSchema: obj({}),
+    annotations: { readOnlyHint: true },
+    run: async (tx) => (await tx`select network_overview() as o`)[0].o,
+  },
+  {
+    name: "out_of_reach",
+    description: `Everyone not touched by the network (no Paul, no group/team, ≤1 connection; only tied to others out of reach; or no real conversation in 2× rhythm), lowest Care Level first, with reasons. ${NEVER}`,
+    inputSchema: obj({ gender: { type: "string", enum: ["m", "f"] } }),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => {
+      const g = oneOf(a, "gender", ["m", "f"], false);
+      return await tx`select person_id, name, gender, reasons, care_band from out_of_reach() where ${g}::text is null or gender = ${g}`;
+    },
+  },
+  {
+    name: "suggest_introductions",
+    description: "1–3 introductions: someone who needs connection + a Core, thriving person of the same gender they'd likely click with, with reasons. Give person for introductions for one person. The pastor decides and makes the intro; after, record it with add_connection kind introduced_by_pastor.",
+    inputSchema: obj({ person: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 10 } }),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => {
+      const ref = str(a, "person", false);
+      const pid = ref ? (await person(tx, ref)).id : null;
+      return await tx`select * from suggest_introductions(${pid}::uuid, ${a.limit ? Number(a.limit) : 3}::int)`;
+    },
+  },
+  {
+    name: "suggest_timothys",
+    description: "Possible Timothys for a Paul: same gender, Care Level 7–8 (needs a next step), no Paul yet, younger, with reasons. Claude suggests; the pastor decides and asks.",
+    inputSchema: obj({ person: { type: "string" } }, ["person"]),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => {
+      const p = await person(tx, str(a, "person"));
+      return await tx`
+        with me as (select id, gender, birthdate from people where id = ${p.id})
+        select l.person_id as id, l.name, array_remove(array[
+                 'Care Level ' || l.level,
+                 case when x.path_stage is not null then 'path: ' || x.path_stage end,
+                 (select 'both in ' || string_agg(g.name, ', ') from group_members g1 join group_members g2 on g2.group_id = g1.group_id and g2.person_id = me.id
+                    join groups g on g.id = g1.group_id where g1.person_id = x.id and not g.archived)], null) as reasons
+        from care_level_list() l join people x on x.id = l.person_id cross join me
+        where l.band = 'next_step' and x.id <> me.id and x.gender is not distinct from me.gender
+          and (x.birthdate is null or me.birthdate is null or x.birthdate > me.birthdate)
+          and (x.birthdate is null or age_years(x.birthdate) >= 18)
+          and not exists (select 1 from mentorships m where m.mentee_id = x.id and m.kind = 'paul_timothy' and m.status in ('proposed','active','paused'))
+        order by l.level desc, l.name limit 3`;
+    },
+  },
+  {
+    name: "suggest_next_step",
+    description: "A plain next step for one person from their path stage, Care Level band, groups and mentoring. Offer it to the pastor; set it with update_person next_step if they agree. Never mention the Care Level or ring to the person.",
+    inputSchema: obj({ person: { type: "string" } }, ["person"]),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => {
+      const p = await person(tx, str(a, "person"));
+      const [x] = await tx`
+        select pe.path_stage, pe.next_step, l.band,
+               exists (select 1 from group_members gm join groups g on g.id = gm.group_id where gm.person_id = pe.id and not g.archived and g.kind <> 'serve_team') as in_group,
+               exists (select 1 from group_members gm join groups g on g.id = gm.group_id where gm.person_id = pe.id and not g.archived and g.kind = 'serve_team') as serving,
+               exists (select 1 from mentorships m where m.mentee_id = pe.id and m.status = 'active') as has_paul
+        from people pe left join care_level_list() l on l.person_id = pe.id where pe.id = ${p.id}`;
+      let step: string;
+      if (x.band === "care_now" || x.band === "outreach") step = "a call or a coffee from their pastor first; next steps can wait";
+      else if (!x.in_group) step = "join a small group (suggest_introductions can find someone to bring them)";
+      else if (!x.serving) step = "try a serve team";
+      else if (!x.has_paul && x.band === "next_step") step = "a Paul (suggest_mentor)";
+      else step = NEXT_STEP[x.path_stage ?? "connect"] ?? NEXT_STEP.connect;
+      return { person: p.name, path_stage: x.path_stage, current_next_step: x.next_step, suggestion: step };
+    },
+  },
+];
+
+export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools, ...careTools, ...ringTools, ...networkTools];

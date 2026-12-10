@@ -301,3 +301,20 @@ Deno.test("Connectedness rings: read, movement, override; no vibe tool", async (
   assert(!(await call("roy", "override_ring", { person: "Mark Mockup", ring: null, reason: "clear" })).isError);
   assert(!tools.some((t) => /vibe/.test(t.name)), "Claude has no vibe tool");
 });
+
+Deno.test("Network: overview, out of reach, introductions, next steps", async () => {
+  const o = await call("roy", "network_overview", {});
+  assert(!o.isError, o.text);
+  assert(Array.isArray(o.data.available_pauls));
+  const r = await call("roy", "out_of_reach", { gender: "m" });
+  assert(!r.isError, r.text);
+  assert(r.data.every((x: { gender: string }) => x.gender === "m"));
+  const i = await call("roy", "suggest_introductions", {});
+  assert(!i.isError, i.text);
+  assert(!(await call("roy", "suggest_timothys", { person: "Dave Demo" })).isError);
+  const n = await call("roy", "suggest_next_step", { person: "Mark Mockup" });
+  assert(!n.isError, n.text);
+  assert(typeof n.data.suggestion === "string");
+  const s = await call("roy", "get_summary_data", {});
+  assert(Array.isArray(s.data.introductions), "Wednesday summary carries introductions");
+});
