@@ -5,6 +5,7 @@ import type { Sql, TransactionSql } from "npm:postgres@3.4.7";
 import { checkBatchVariation, checkDraft, type Banned } from "../_shared/voice.ts";
 import { syncCheckIns, syncGroups, syncPco, type FetchFn, type PcoCreds } from "../_shared/pco.ts";
 import { parseIcal } from "../_shared/ical.ts";
+import { checkEmail, checkStageLine } from "../_shared/comms.ts";
 
 export class ToolError extends Error {}
 type Args = Record<string, unknown>;
@@ -1609,6 +1610,117 @@ const prayerTeamTools: Tool[] = [
 ];
 
 
+// ── Whole-church comms rhythm (§10c). Claude drafts; Roy sends the email from PCO People. ──
+function monday(d: string | null): string {
+  const t = d ? new Date(d + "T12:00:00Z") : new Date();
+  const dow = (t.getUTCDay() + 6) % 7;
+  t.setUTCDate(t.getUTCDate() - dow);
+  return t.toISOString().slice(0, 10);
+}
+async function commsWeek(tx: TransactionSql, wk: string, set: Record<string, unknown>) {
+  const cols = Object.keys(set);
+  await tx`insert into comms_weeks (week_of) values (${wk}) on conflict (church_id, week_of) do nothing`;
+  if (cols.length) await tx`update comms_weeks set ${tx(set, ...cols)} where week_of = ${wk}`;
+  return (await tx`select week_of, big_message_angle, stage_line, email_theme, email_subject, email_body_md, email_kind, email_status,
+                    broadcast_text, priority_event_id, notes from comms_weeks where week_of = ${wk}`)[0];
+}
+const adminOnly = (c: Caller) => { if (c.role !== "admin") throw new ToolError("The comms plan is the admin pastor's."); };
+const WEEK = { type: "string", description: "Any day in the week (YYYY-MM-DD); default this week" };
+
+const commsTools: Tool[] = [
+  {
+    name: "set_big_message",
+    description: "Set the month's one big message (usually the push or sermon series). Every channel carries it for four weeks; everything else gets a calendar link.",
+    inputSchema: obj({ month: { type: "string", description: "YYYY-MM-DD, any day in the month" }, message: { type: "string" }, series: { type: "string" } }, ["month", "message"]),
+    run: async (tx, a, c) => {
+      adminOnly(c);
+      const m = date(a, "month", true)!.slice(0, 8) + "01";
+      await tx`insert into comms_months (month, big_message, series) values (${m}, ${str(a, "message")}, ${str(a, "series", false)})
+               on conflict (church_id, month) do update set big_message = excluded.big_message, series = excluded.series`;
+      return { month: m, big_message: str(a, "message") };
+    },
+  },
+  {
+    name: "get_comms_week",
+    description: "This week's comms plan (stage line, email, broadcast, priority event) plus the data to plan it: big message and which week of it, events in the next 14 days with invite priority, last 4 weeks' emails with open/click rates, story-led vs event-led open rates, counts to celebrate. Monday: build the plan from this, then plan_comms_week.",
+    inputSchema: obj({ week: WEEK }), annotations: { readOnlyHint: true },
+    run: async (tx, a) => {
+      const wk = monday(date(a, "week"));
+      const [plan] = await tx`select week_of, big_message_angle, stage_line, email_theme, email_subject, email_body_md, email_kind, email_status,
+                                     broadcast_text, priority_event_id, notes from comms_weeks where week_of = ${wk}`;
+      return { plan: plan ?? null, data: (await tx`select comms_plan_data(${wk}::date) as d`)[0].d };
+    },
+  },
+  {
+    name: "plan_comms_week",
+    description: "Save the Monday plan: this week's big-message angle, the email theme, the one priority event for personal invites, an optional church-wide text (sent from the church text service, not this app), and private notes for Roy (what's working in email). Stage line and email have their own tools.",
+    inputSchema: obj({ week: WEEK, big_message_angle: { type: "string" }, email_theme: { type: "string" }, priority_event: { type: "string", description: "Event title or id" },
+                       broadcast_text: { type: "string" }, notes: { type: "string" } }, ["big_message_angle"]),
+    run: async (tx, a, c) => {
+      adminOnly(c);
+      const set: Record<string, unknown> = { big_message_angle: str(a, "big_message_angle") };
+      for (const k of ["email_theme", "broadcast_text", "notes"]) if (a[k] !== undefined) set[k] = str(a, k, false);
+      if (a.priority_event) set.priority_event_id = (await eventRef(tx, str(a, "priority_event"))).id;
+      return await commsWeek(tx, monday(date(a, "week")), set);
+    },
+  },
+  {
+    name: "draft_email",
+    description: "Save the Thursday email draft in Roy's voice: 150–250 words, a pastoral note with one story (testimony_candidates or a counted celebration; a named story only if testimony-OK), one next step, and {calendar} where the calendar link goes. Subject = the one specific thing, never 'Freeway Weekly'. Never an event list. Roy edits, pastes into PCO People, and sends.",
+    inputSchema: obj({ week: WEEK, subject: { type: "string" }, body_md: { type: "string" }, kind: { type: "string", enum: ["story", "event", "mixed"] } }, ["subject", "body_md", "kind"]),
+    run: async (tx, a, c) => {
+      adminOnly(c);
+      const subject = str(a, "subject")!, body = str(a, "body_md")!;
+      const banned = await tx`select phrase, is_regex, scope from banned_phrases where scope = 'all'` as unknown as Banned[];
+      const v = [...checkEmail(subject, body),
+        ...banned.filter((b) => b.is_regex ? new RegExp(b.phrase, "i").test(body) : body.toLowerCase().includes(b.phrase.toLowerCase())).map((b) => `uses "${b.phrase}"`)];
+      if (v.length) throw new ToolError(`Rewrite (nothing was saved): ${v.join(" | ")}`);
+      const w = await commsWeek(tx, monday(date(a, "week")), { email_subject: subject, email_body_md: body, email_kind: oneOf(a, "kind", ["story", "event", "mixed"]) });
+      return { saved: true, week_of: w.week_of, next: "Roy reviews in the app (This week → Email), pastes into PCO People, schedules Thursday." };
+    },
+  },
+  {
+    name: "draft_stage_line",
+    description: "Saturday: the one sentence for Sunday's stage plus one action (\"If you want to be part of Breakthrough Month, you'll get a text from me this week, just reply\"). The big message, or something happening this Sunday or needing action this week. Never a list.",
+    inputSchema: obj({ week: WEEK, line: { type: "string" } }, ["line"]),
+    run: async (tx, a, c) => {
+      adminOnly(c);
+      const line = str(a, "line")!;
+      const v = checkStageLine(line);
+      if (v.length) throw new ToolError(`Rewrite: ${v.join(" | ")}`);
+      return await commsWeek(tx, monday(date(a, "week")), { stage_line: line });
+    },
+  },
+  {
+    name: "testimony_candidates",
+    description: "Answered prayers marked testimony-OK that you can see, for the email or stage. Only these may be told with a name. Reading them is audited.",
+    inputSchema: obj({ from: { type: "string" }, to: { type: "string" } }), annotations: { readOnlyHint: true },
+    run: async (tx, a) => tx`select name, request, how_god_provided, answered_on from testimony_candidates(${date(a, "from") ?? null}::date, ${date(a, "to") ?? null}::date)`,
+  },
+  {
+    name: "broadcast_exclusions",
+    description: "Before a church-wide text about an event: people personally invited within 48 hours of it. Personal wins: remove them from the broadcast list in the church text service.",
+    inputSchema: obj({ event: { type: "string" }, at: { type: "string", description: "When the broadcast goes out (ISO time); default now" } }, ["event"]),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => {
+      const e = await eventRef(tx, str(a, "event"));
+      const at = str(a, "at", false);
+      return { event: e.title, remove_from_broadcast: await tx`select name, phone, why from broadcast_exclusions(${e.id}, ${at ?? new Date().toISOString()}::timestamptz)` };
+    },
+  },
+  {
+    name: "record_email_stats",
+    description: "Monthly: enter a week's email numbers from PCO People (recipients, opens, clicks) so the Monday plan can compare story-led and event-led weeks.",
+    inputSchema: obj({ week: WEEK, recipients: { type: "integer" }, opens: { type: "integer" }, clicks: { type: "integer" } }, ["week", "recipients", "opens"]),
+    run: async (tx, a, c) => {
+      adminOnly(c);
+      const n = (k: string) => (a[k] === undefined ? null : Math.max(0, Math.floor(Number(a[k]))));
+      const w = await commsWeek(tx, monday(date(a, "week")), { email_recipients: n("recipients"), email_opens: n("opens"), email_clicks: n("clicks") });
+      return { week_of: w.week_of, saved: true };
+    },
+  },
+];
+
 // ── Leader care (§10d.7) and the board snapshot (§10d.8) ──
 const leaderTools: Tool[] = [
   {
@@ -1855,4 +1967,4 @@ const familyTools: Tool[] = [
   },
 ];
 
-export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools, ...careTools, ...ringTools, ...networkTools, ...eventTools, ...circleTools, ...prayerTeamTools, ...leaderTools, ...familyTools];
+export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools, ...careTools, ...ringTools, ...networkTools, ...eventTools, ...circleTools, ...prayerTeamTools, ...leaderTools, ...commsTools, ...familyTools];
