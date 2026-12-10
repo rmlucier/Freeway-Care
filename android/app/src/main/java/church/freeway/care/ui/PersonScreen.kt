@@ -83,6 +83,11 @@ fun PersonScreen(id: String, onNote: (String) -> Unit, onOpenPerson: (String) ->
             if (p.s("needs_care") == "true") Text("Needs care", color = MaterialTheme.colorScheme.error)
             DataRequestButton(id)
             PersonCareLevel(id, isPastor = true, onOpenPerson = onOpenPerson, showBadge = false)
+            if (p.s("archived_at") == null) NotOursButton(repo, id,
+                listOfNotNull(p.s("nickname") ?: p.s("first_name"), p.s("last_name")).joinToString(" "),
+                onDone = { scope.launch { person = runCatching { repo.person(id) }.getOrNull() } })
+            else Text("Hidden: not ours" + (p.s("archive_reason")?.let { r -> " (" + (NOT_OURS.firstOrNull { it.first == r }?.second ?: r) + (p.s("archive_note")?.let { ", $it" } ?: "") + ")" } ?: ""),
+                style = MaterialTheme.typography.bodySmall)
             LastMetRow(id, onNote = onNote)
             Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (phone != null && p.s("do_not_text") != "true") Button(onClick = {

@@ -310,12 +310,26 @@ export async function syncGroups(sql: Sql, churchId: string, creds: PcoCreds, fe
       insert into groups (church_id, name, kind, pco_group_id, archived) values (${churchId}, ${s.name}, ${s.kind}, ${s.key}, false)
       on conflict (church_id, pco_group_id) do update set name = excluded.name, archived = false
       returning id`;
+    // Services: positions each person fills on this team ("Drums, Vocals"), shown on the profile as their role.
+    const positions = new Map<string, string[]>();
+    if (s.isTeam) {
+      try {
+        const base = `https://api.planningcenteronline.com/services/v2/teams/${s.key.slice(4)}`;
+        const names = new Map((await allPages(`${base}/team_positions?per_page=100`, creds, fetchFn))
+          .map((p) => [p.id, String(p.attributes.name ?? "")] as [string, string]));
+        for (const a of await allPages(`${base}/person_team_position_assignments?per_page=100`, creds, fetchFn)) {
+          const who = rel(a, "person")[0]?.id, pos = names.get(rel(a, "team_position")[0]?.id ?? "");
+          if (who && pos) positions.set(who, [...(positions.get(who) ?? []), pos]);
+        }
+      } catch { /* positions are a nice-to-have; membership still syncs */ }
+    }
     for (const m of await allPages(s.members, creds, fetchFn)) {
       // Groups: Membership → person relationship. Services: the item is the Person itself.
       const pcoPerson = s.isTeam ? m.id : rel(m, "person")[0]?.id;
       const personId = pcoPerson ? pcoToApp.get(pcoPerson) : undefined;
       if (!personId) { r.unknown_people++; continue; }
-      const role = s.isTeam ? null : (String(m.attributes.role ?? "member") || null);
+      const role = s.isTeam ? ([...new Set(positions.get(pcoPerson!) ?? [])].join(", ") || null)
+                            : (String(m.attributes.role ?? "member") || null);
       const joined = !s.isTeam && m.attributes.joined_at ? String(m.attributes.joined_at).slice(0, 10) : null;
       await sql`
         insert into group_members (group_id, person_id, role, joined_on, source, pco_seen_at)
