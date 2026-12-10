@@ -141,7 +141,7 @@ fun HomeScreen() {
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route ?: ""
     Scaffold(
-        topBar = {
+        topBar = { Column {
             TopAppBar(title = { Text(when {
                 route.startsWith("person") -> "Person"; route.startsWith("note") -> "Quick note"
                 route == "people" -> "People"; route == "sunday" -> "Sunday"; route == "prayer" -> "Prayer"
@@ -154,7 +154,8 @@ fun HomeScreen() {
                     if (!staff && !family && route != "rings") TextButton(onClick = { nav.navigate("rings") }) { Text("Rings") }
                     if (!route.startsWith("setup")) TextButton(onClick = { nav.navigate("setup") }) { Text("Setup") }
                 })
-        },
+            church.freeway.care.update.UpdateBar()
+        } },
         bottomBar = {
             NavigationBar {
                 val tabs = if (family) listOf("ftoday" to "Today", "families" to "Families") else if (staff) listOf("sunday" to "Sunday", "levels" to "Care levels", "rings" to "Rings")
