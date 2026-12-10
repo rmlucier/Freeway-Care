@@ -890,7 +890,8 @@ const summaryTools: Tool[] = [
     annotations: { readOnlyHint: true },
     run: async (tx, a, c) => {
       const intros = await tx`select person, introduce_name as introduce_to, reasons from suggest_introductions(null, 3)`;
-      if ((oneOf(a, "scope", ["me", "church"], false) ?? "me") === "me") return { ...(await tx`select weekly_summary_data() as d`)[0].d, introductions: intros };
+      if ((oneOf(a, "scope", ["me", "church"], false) ?? "me") === "me") return { ...(await tx`select weekly_summary_data() as d`)[0].d, introductions: intros,
+        milestones_next_14_days: await tx`select name, milestone, on_date, years from milestones_upcoming(14)` };
       if (c.role !== "admin") throw new ToolError("The church-wide summary is for the admin pastor.");
       const ps = await tx`select id from pastors where church_id = my_church_id() and role in ('admin','pastor') order by name`;
       const out = [];
@@ -1544,4 +1545,60 @@ const circleTools: Tool[] = [
   },
 ];
 
-export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools, ...careTools, ...ringTools, ...networkTools, ...eventTools, ...circleTools];
+// ── Prayer team, meetings, milestones (§10d.3–5) ──
+const MEETING_KINDS = ["coffee", "at_church", "home_visit", "meal", "hospital", "other"] as const;
+const prayerTeamTools: Tool[] = [
+  {
+    name: "add_prayer_team_member",
+    description: "Admin only. Add a trusted member to the prayer team (not an app user). They only ever get shared requests and praise reports.",
+    inputSchema: obj({ name: { type: "string" }, phone: { type: "string" }, email: { type: "string" } }, ["name"]),
+    run: async (tx, a, c) => {
+      if (c.role !== "admin") throw new ToolError("Only the admin manages the prayer team.");
+      return (await tx`insert into prayer_team (name, phone_e164, email) values (${str(a, "name")}, ${str(a, "phone", false)}, ${str(a, "email", false)}) returning id, name`)[0];
+    },
+  },
+  {
+    name: "share_with_prayer_team",
+    description: "Share one of the pastor's prayer requests (or a praise report once answered) with the prayer team. ONLY after the pastor confirms the person said yes this time (permission_confirmed=true). privacy: name_request (full name + request), first_name, or anonymous (minors are always anonymous). wording optionally softens the request. Returns the exact text and the team's phones/emails: the pastor sends it; Claude never does.",
+    inputSchema: obj({ prayer_id: { type: "string" }, privacy: { type: "string", enum: ["name_request", "first_name", "anonymous"] },
+                       permission_confirmed: { type: "boolean" }, kind: { type: "string", enum: ["request", "praise"] }, wording: { type: "string" } },
+                     ["prayer_id", "privacy", "permission_confirmed"]),
+    run: async (tx, a) => {
+      if (!bool(a, "permission_confirmed")) throw new ToolError("Ask the pastor to check with the person first. Sharing needs their OK every time.");
+      const [r] = await tx`select * from share_prayer(${str(a, "prayer_id")}::uuid, ${oneOf(a, "privacy", ["name_request", "first_name", "anonymous"])},
+                            true, ${oneOf(a, "kind", ["request", "praise"], false) ?? "request"}, ${str(a, "wording", false)})`;
+      return r;
+    },
+  },
+  {
+    name: "prayer_team_digest",
+    description: "This week's prayer-team shares (the pastor's), as one text for a weekly email digest, plus answered prayers that were shared and still need a praise report.",
+    inputSchema: obj({}),
+    annotations: { readOnlyHint: true },
+    run: async (tx) => ({ digest: (await tx`select prayer_digest() as d`)[0].d, praise_reports_due: await tx`select * from praise_reports_due()` }),
+  },
+  {
+    name: "log_meeting",
+    description: "Log a meeting the pastor had (or has planned) with someone: coffee, at_church, home_visit, meal, hospital, other. Logged, never booked: never send booking links. A past meeting counts as an in-person conversation. planned=true with a future when for one on the calendar. Then offer a quick note about how it went.",
+    inputSchema: obj({ person: P, kind: { type: "string", enum: [...MEETING_KINDS] }, place: { type: "string" },
+                       when: { type: "string", description: "ISO date or date-time; default now" }, planned: { type: "boolean" } }, ["person", "kind"]),
+    run: async (tx, a) => {
+      const p = await person(tx, str(a, "person"));
+      const when = str(a, "when", false);
+      if (when && isNaN(Date.parse(when))) throw new ToolError("when must be a date (YYYY-MM-DD) or date-time.");
+      const [m] = await tx`insert into meetings (person_id, kind, place, met_at, planned, source)
+        values (${p.id}, ${oneOf(a, "kind", MEETING_KINDS)}, ${str(a, "place", false)}, coalesce(${when}::timestamptz, now()), ${bool(a, "planned")}, 'claude')
+        returning id, kind, met_at, planned`;
+      return { ...m, person: p.name };
+    },
+  },
+  {
+    name: "milestones_upcoming",
+    description: "Spiritual anniversaries in the next N days (default 14) for the pastor's people: came to faith, baptized, joined, first visit, first served, started with their Paul. Suggest a short opener in the pastor's voice ('a year ago today you got baptized — still think about that day'). all=true (admin) for everyone.",
+    inputSchema: obj({ days: { type: "integer", minimum: 1, maximum: 60 }, all: { type: "boolean" } }),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => await tx`select * from milestones_upcoming(${a.days ? Number(a.days) : 14}::int, ${bool(a, "all")})`,
+  },
+];
+
+export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools, ...careTools, ...ringTools, ...networkTools, ...eventTools, ...circleTools, ...prayerTeamTools];

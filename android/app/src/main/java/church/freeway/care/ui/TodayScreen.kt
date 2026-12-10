@@ -49,6 +49,7 @@ fun TodayScreen(onOpenPerson: (String) -> Unit, onNote: (String) -> Unit, onSumm
         if (onCareTasks != null) TextButton(onClick = onCareTasks) { Text("Care tasks") }
     }
     MyCircleCards()
+    MilestoneCards(onOpenPerson)
     when {
         error != null && list == null -> Centered { Text(error!!); TextButton(onClick = { reload++ }) { Text("Try again") } }
         list == null -> Centered { Text("Loading…") }

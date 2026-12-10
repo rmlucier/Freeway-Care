@@ -62,6 +62,7 @@ private fun PrayerList(onOpenPerson: (String) -> Unit) {
     var all by remember { mutableStateOf<List<Repo.Prayer>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var answering by remember { mutableStateOf<Repo.Prayer?>(null) }
+    var sharing by remember { mutableStateOf<Repo.Prayer?>(null) }
     LaunchedEffect(reload) {
         runCatching { repo.prayers() }.onSuccess { all = it; error = null }.onFailure { error = "Couldn't load. Check your connection." }
     }
@@ -110,10 +111,17 @@ private fun PrayerList(onOpenPerson: (String) -> Unit) {
                         scope.launch { runCatching { repo.prayerCheckedIn(r.s("id")!!, r.s("cadence")) }; reload++ }
                     }) { Text("Checked in") }
                     TextButton(onClick = { answering = pr }) { Text("Answered") }
+                    TextButton(onClick = { sharing = pr }) { Text("Prayer team") }
+                }
+                if (tab == 1 && mine) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { sharing = pr }) { Text("Praise report") }
                 }
                 HorizontalDivider()
             }
         }
+    }
+    sharing?.let { pr ->
+        SharePrayerDialog(pr.row.s("id") ?: "", pr.personName, praise = pr.row.s("status") == "answered", onDone = { sharing = null })
     }
     answering?.let { pr ->
         AnsweredDialog(pr.personName, onDismiss = { answering = null }) { how, ok ->
