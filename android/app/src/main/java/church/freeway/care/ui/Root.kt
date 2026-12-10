@@ -159,7 +159,7 @@ fun HomeScreen() {
                 route.startsWith("person") -> "Person"; route.startsWith("note") -> "Quick note"
                 route == "people" -> "People"; route == "sunday" -> "Sunday"; route == "prayer" -> "Prayer"
                 route == "promises" -> "Promises"; route.startsWith("batch") -> "Batches"; route == "summary" -> "This week"
-                route == "setup" -> "Setup"; route == "levels" -> "Care levels"; route == "rings" -> "Rings"; route == "vibe" -> "Vibe check"; route == "network" -> "Network"; route == "events" -> "Events"; route == "caretasks" -> "Care tasks"; route.startsWith("event/") -> "Who to invite"; route == "checkin" -> "Sunday check-in"; route == "share" -> "Who was that with?"; route == "families" -> "Families"; route.startsWith("family/") -> "Family"; route == "cue" -> "Parent cue"; route == "lpeople" -> "My people"; route.startsWith("lperson/") -> "Person"; else -> "Today" }) },
+                route == "setup" -> "Setup"; route == "levels" -> "Care levels"; route == "rings" -> "Rings"; route == "vibe" -> "Vibe check"; route == "network" -> "Network"; route == "events" -> "Events"; route == "caretasks" -> "Care tasks"; route.startsWith("event/") -> "Who to invite"; route == "checkin" -> "Sunday check-in"; route == "share" -> "Who was that with?"; route == "families" -> "Families"; route.startsWith("family/") -> "Family"; route == "cue" -> "Parent cue"; route == "datarequests" -> "Data requests"; route == "audit" -> "Audit log"; route == "lpeople" -> "My people"; route.startsWith("lperson/") -> "Person"; else -> "Today" }) },
                 navigationIcon = { if (nav.previousBackStackEntry != null && route !in TOP_ROUTES) TextButton(onClick = { nav.popBackStack() }) { Text("Back") } },
                 actions = {
                     if ((role == "admin" || family) && !route.startsWith("batch")) TextButton(onClick = { nav.navigate("batches") }) { Text("Batches") }
@@ -190,6 +190,8 @@ fun HomeScreen() {
                 onSummary = { nav.navigate("summary") }, onEvents = { nav.navigate("events") },
                 onCareTasks = { nav.navigate("caretasks") }) }
             composable("caretasks") { CareTasksScreen() }
+            composable("datarequests") { DataRequestsScreen() }
+            composable("audit") { AuditLogScreen() }
             composable("lpeople") { LeaderPeopleScreen(onOpen = { nav.navigate("lperson/$it") }) }
             composable("lperson/{id}") { e -> LeaderPersonScreen(e.arguments?.getString("id") ?: "") }
             composable("ftoday") { FamilyTodayScreen(onOpenFamily = { nav.navigate("family/$it") }, onCue = { nav.navigate("cue") }) }
@@ -208,6 +210,7 @@ fun HomeScreen() {
             composable("sunday") { SundayScreen(isStaff = staff, onCheckin = { nav.navigate("checkin") }) }
             composable("prayer") { PrayerScreen(onOpenPerson = { nav.navigate("person/$it") }) }
             composable("setup") { SetupScreen(isStaff = staff || family || leader, isFamily = family, isAdmin = role == "admin",
+                onAdmin = if (role == "admin") { r -> nav.navigate(r) } else null,
                 onReplay = { firstLoad = false; orientLoad++ }, onSignOut = {
                 scope.launch {
                     // Signing out wipes the phone copy. Nothing pastoral stays on a signed-out device.

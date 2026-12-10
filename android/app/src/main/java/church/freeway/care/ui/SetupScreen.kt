@@ -40,7 +40,8 @@ import java.time.LocalDate
 
 /** Phone setup for background capture, plus sign-out. Each switch explains exactly what is kept. */
 @Composable
-fun SetupScreen(isStaff: Boolean, onSignOut: () -> Unit, isFamily: Boolean = false, isAdmin: Boolean = false, onReplay: () -> Unit = {}) {
+fun SetupScreen(isStaff: Boolean, onSignOut: () -> Unit, isFamily: Boolean = false, isAdmin: Boolean = false, onReplay: () -> Unit = {},
+                onAdmin: ((String) -> Unit)? = null) {
     val ctx = LocalContext.current
     var tick by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) { tick++; onPauseOrDispose { } }
@@ -85,6 +86,12 @@ fun SetupScreen(isStaff: Boolean, onSignOut: () -> Unit, isFamily: Boolean = fal
         }
         OrientationSettings(isAdmin = isAdmin, onReplay = onReplay)
         HorizontalDivider()
+        if (onAdmin != null) {
+            SectionTitle("Admin")
+            TextButton(onClick = { onAdmin("datarequests") }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Data requests") }
+            TextButton(onClick = { onAdmin("audit") }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Audit log") }
+            HorizontalDivider()
+        }
         TextButton(onClick = onSignOut, modifier = Modifier.padding(16.dp)) { Text("Sign out (wipes this phone's copy)") }
     }
 }
