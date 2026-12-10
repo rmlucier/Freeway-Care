@@ -75,6 +75,11 @@ class Repo(private val context: Context) {
                 items += TimelineItem(it.s("created_at") ?: "", "note", it.s("body") ?: "")
             }
         }
+        runCatching {
+            sb.from("care_tasks").select { filter { eq("person_id", id); eq("status", "done") } }.decodeList<JsonObject>().forEach {
+                items += TimelineItem(it.s("done_on") ?: it.s("created_at") ?: "", "care", it.s("title") ?: "care from the church")
+            }
+        }
         return items.sortedByDescending { it.at }
     }
 

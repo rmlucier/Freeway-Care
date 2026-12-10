@@ -351,3 +351,26 @@ Deno.test("Events: feed, tag, who to invite, invites, follow-ups", async () => {
   assert((await call("elissa", "create_batch_from_event", { event: "Marriage Night" })).isError);
   await sql`delete from batches`; await sql`delete from church_events`; await sql`update churches set calendar_ical_url = null`;
 });
+
+Deno.test("My circle is private; care tasks with volunteers", async () => {
+  assert(!(await call("roy", "add_to_my_circle", { name: "Jim A.", relation: "accountability", rhythm_days: 14 })).isError);
+  assert(!(await call("roy", "my_rhythm", { label: "date night", every_days: 7 })).isError);
+  const m = await call("roy", "my_circle");
+  assert(m.data.due.length >= 2, m.text);
+  assertEquals((await call("elissa", "my_circle")).data.circle.length, 0, "Elissa can't see Roy's circle");
+  assert(!(await call("roy", "log_circle_contact", { name: "Jim", asked_about_me: true })).isError);
+  assert(!(await call("roy", "my_rhythm", { label: "date night", done: true })).isError);
+  assertEquals((await call("roy", "my_circle")).data.due.length, 0);
+
+  assert(!(await call("roy", "set_care_volunteer", { person: "Dave Demo", willing: true, skills: ["meals"] })).isError);
+  const day = (n: number) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  const t = await call("roy", "create_care_task", { person: "Frank Fixture", kind: "meal_train", title: "Meals for Frank after surgery", details: "no nuts", dates: [day(1), day(3)] });
+  assert(!t.isError, t.text);
+  const sv = await call("roy", "suggest_volunteers", { task: "Meals for Frank" });
+  assertEquals(sv.data.people[0].name, "Dave Demo");
+  const l = await call("roy", "list_care_tasks");
+  const slot = l.data[0].slots[0].slot_id;
+  assert(!(await call("roy", "update_care_slot", { slot_id: slot, volunteer: "Dave Demo", status: "yes" })).isError);
+  await sql`delete from care_tasks`; await sql`delete from my_circle`; await sql`delete from my_rhythms`; await sql`delete from asked_about_me`;
+  await sql`update people set care_volunteer = false, volunteer_skills = '{}'`;
+});
