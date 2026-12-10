@@ -41,14 +41,15 @@ fun PeopleScreen(onOpenPerson: (String) -> Unit) {
     val me = remember { Repo(ctx).myId }
     val all by ctx.app.db.people().observeAll().collectAsState(initial = emptyList())
     var q by rememberSaveable { mutableStateOf("") }
-    var mine by rememberSaveable { mutableStateOf(true) }
+    // Everyone by default (men, women, kids). "Mine" narrows to the people assigned to me.
+    var mine by rememberSaveable { mutableStateOf(false) }
     var guests by rememberSaveable { mutableStateOf(false) }
     var band by rememberSaveable { mutableStateOf<String?>(null) }
     // Care Level dots need the network; offline the list still works without them.
     var bands by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     LaunchedEffect(Unit) { bands = runCatching { CareLevelRepo(ctx).list().associate { it.personId to it.band } }.getOrDefault(emptyMap()) }
     val shown = all.filter { p ->
-        (!mine || p.assignedPastor == me) && (!guests || p.status == "guest") && (band == null || bands[p.id] == band) &&
+        (!mine || q.isNotBlank() || p.assignedPastor == me) && (!guests || p.status == "guest") && (band == null || bands[p.id] == band) &&
             (q.isBlank() || listOfNotNull(p.firstName, p.lastName, p.nickname).any { it.contains(q.trim(), ignoreCase = true) })
     }
     Column {

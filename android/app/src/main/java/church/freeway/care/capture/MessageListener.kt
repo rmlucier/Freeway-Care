@@ -13,7 +13,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Inbound texts (SMS and RCS) from the messaging app's notifications: WHO and WHEN only.
- * Message text is never read, stored, or logged (non-negotiable #2). Group chats are ignored.
+ * Message text is never read, stored, or logged (non-negotiable #2). In a group chat the person
+ * who sent the newest message gets the log; pastors and staff in the chat (Elissa) are skipped.
  */
 class MessageListener : NotificationListenerService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -29,16 +30,16 @@ class MessageListener : NotificationListenerService() {
         lastLogged[sender] = now
         scope.launch {
             val p = runCatching { Capture.personForSender(this@MessageListener, sender) }.getOrNull() ?: return@launch
+            if (Capture.isStaff(this@MessageListener, p)) return@launch
             Capture.log(this@MessageListener, p.id, "sms", "in", "notification")
             Capture.syncSoon(this@MessageListener)
         }
     }
 
-    /** Sender of a one-to-one conversation: the person's tel: uri, else their name, else the title. */
+    /** Sender of the newest message (one-to-one or group): their tel: uri, else their name, else the title. */
     private fun senderOf(n: Notification): String? {
         val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)
         if (style != null) {
-            if (style.isGroupConversation) return null
             val person = style.messages.lastOrNull()?.person ?: return null   // null person = the pastor
             return person.uri?.takeIf { it.startsWith("tel:") } ?: person.name?.toString()
         }

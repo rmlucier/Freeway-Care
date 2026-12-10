@@ -12,6 +12,8 @@ import church.freeway.care.data.PersonEntity
 import church.freeway.care.data.SyncStateEntity
 import church.freeway.care.sync.SyncScheduler
 import io.github.jan.supabase.auth.auth
+import io.github.jan.supabase.postgrest.from
+import kotlinx.serialization.json.contentOrNull
 import java.time.Instant
 import java.util.UUID
 
@@ -19,9 +21,9 @@ import java.util.UUID
 object Capture {
     fun granted(ctx: Context, perm: String) = ContextCompat.checkSelfPermission(ctx, perm) == PackageManager.PERMISSION_GRANTED
 
-    suspend fun personForPhone(ctx: Context, phone: String): PersonEntity? {
+    suspend fun personForPhone(ctx: Context, phone: String, name: String? = null): PersonEntity? {
         val app = ctx.app
-        return PhoneMatch.pick(app.db.people().byPhone(phone), app.supabase.auth.currentUserOrNull()?.id)
+        return PhoneMatch.pick(app.db.people().byPhone(phone), app.supabase.auth.currentUserOrNull()?.id, name)
     }
 
     /** Sender label from a notification: a number, a contact name (→ its numbers), or a name in the people list. */
@@ -29,7 +31,7 @@ object Capture {
         PhoneMatch.normalize(label)?.let { return personForPhone(ctx, it) }
         if (granted(ctx, Manifest.permission.READ_CONTACTS)) {
             val phones = contactPhones(ctx, label)
-            val hits = phones.mapNotNull { personForPhone(ctx, it) }.distinctBy { it.id }
+            val hits = phones.mapNotNull { personForPhone(ctx, it, label) }.distinctBy { it.id }
             if (hits.size == 1) return hits[0]
         }
         val app = ctx.app
@@ -74,6 +76,23 @@ object Capture {
         }
         db.syncState().put(SyncStateEntity(CALL_CURSOR, newest.toString()))
     }
+
+    /** Pastors and staff (by phone or name) aren't logged as contacts, e.g. Elissa in a group chat. Cached 1 hour. */
+    suspend fun isStaff(ctx: Context, p: PersonEntity): Boolean {
+        val now = System.currentTimeMillis()
+        if (staffAt == 0L || now - staffAt > 3_600_000L) {
+            staff = runCatching {
+                ctx.app.supabase.from("pastors").select().decodeList<kotlinx.serialization.json.JsonObject>().map {
+                    (it["phone_e164"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull to
+                        (it["name"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull
+                }
+            }.getOrElse { return false }
+            staffAt = now
+        }
+        return PhoneMatch.isStaff(p, staff)
+    }
+    @Volatile private var staff: List<Pair<String?, String?>> = emptyList()
+    @Volatile private var staffAt = 0L
 
     const val CALL_CURSOR = "call_log_cursor"
     fun syncSoon(ctx: Context) = SyncScheduler.syncNow(ctx)

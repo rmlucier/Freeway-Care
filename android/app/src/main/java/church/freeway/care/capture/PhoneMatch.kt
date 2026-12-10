@@ -19,14 +19,27 @@ object PhoneMatch {
     }
 
     /**
-     * Families share phones. One match → that person. Several → only the ones assigned to me;
-     * still several (or none of mine) → nobody, rather than guess.
+     * Families share phones. One match → that person. Several → the one the sender's name points to
+     * (so a wife texting from the family phone is logged to her, not her husband); no name → the one
+     * assigned to me; still several (or none) → nobody, rather than guess.
      */
-    fun pick(matches: List<PersonEntity>, me: String?): PersonEntity? {
+    fun pick(matches: List<PersonEntity>, me: String?, name: String? = null): PersonEntity? {
         val live = matches.filter { it.status !in setOf("moved", "left", "deceased") }
         if (live.size == 1) return live[0]
+        named(name, live)?.let { return it }
         val mine = live.filter { it.assignedPastor != null && it.assignedPastor == me }
         return mine.singleOrNull()
+    }
+
+    private fun named(name: String?, people: List<PersonEntity>): PersonEntity? {
+        val n = name?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && normalize(it) == null } ?: return null
+        val full = people.filter { p ->
+            n == listOfNotNull(p.firstName, p.lastName).joinToString(" ").lowercase() ||
+                (p.nickname != null && n == listOfNotNull(p.nickname, p.lastName).joinToString(" ").lowercase())
+        }
+        if (full.size == 1) return full[0]
+        val first = n.substringBefore(' ')
+        return people.filter { it.firstName.lowercase() == first || it.nickname?.lowercase() == first }.singleOrNull()
     }
 
     /** Name from a notification ("Dave Demo", "Dave") against the people list; exact, case-insensitive. */
@@ -38,6 +51,16 @@ object PhoneMatch {
         }
         if (full.isNotEmpty()) return pick(full, me)
         return pick(people.filter { it.firstName.lowercase() == n || it.nickname?.lowercase() == n }, me)
+    }
+
+    /** A person who is also a pastor/staff member (same phone, or same full name). */
+    fun isStaff(p: PersonEntity, staff: List<Pair<String?, String?>>): Boolean {
+        val full = listOfNotNull(p.firstName, p.lastName).joinToString(" ").lowercase()
+        val nick = p.nickname?.let { listOfNotNull(it, p.lastName).joinToString(" ").lowercase() }
+        return staff.any { (phone, name) ->
+            (phone != null && phone == p.phoneE164) ||
+                (name != null && name.trim().lowercase().let { it == full || it == nick })
+        }
     }
 
     /** One inbound per sender per 10 minutes: a conversation updates its notification many times. */
