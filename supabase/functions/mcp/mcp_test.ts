@@ -583,6 +583,26 @@ Deno.test("Muse token: only add_signal, write-only; admin confirms", async () =>
     assert(!c.isError, c.text);
     const [le] = await sql`select source, source_url from life_events where id = ${c.data.life_event}`;
     assertEquals(le.source, "muse");
+    // Photos: saved through the store, carried to the life event on confirm, swept after dismiss.
+    const saved: string[] = [], removed: string[] = [];
+    const hp = makeHandler(sql, { photos: { save: async (ch, u) => { assert(u.startsWith("https://")); const p = `${ch}/x${saved.length}.jpg`; saved.push(p); return p; },
+                                            remove: async (ps) => { removed.push(...ps); } } });
+    const callP = (args: Record<string, unknown>) => hp(new Request("http://x/mcp", { method: "POST", headers: { authorization: `Bearer ${t}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "add_signal", arguments: args } }) })).then((r) => r.json());
+    const ph = await callP({ name: "Pete Practice", event_type: "baby", photo_url: "https://cdn.example.test/a.jpg" });
+    assert(ph.result.content[0].text.includes("Photo saved"), JSON.stringify(ph));
+    const [ps] = await sql`select id, photo_path from pending_signals where event_type = 'baby'`;
+    assertEquals(ps.photo_path, saved[0]);
+    await callP({ name: "Pete Practice", event_type: "move", photo_url: "https://cdn.example.test/b.jpg" });
+    const p2 = (await call("roy", "list_pending_signals")).data;
+    const baby = p2.find((x: { event_type: string }) => x.event_type === "baby"), move = p2.find((x: { event_type: string }) => x.event_type === "move");
+    const cb = await call("roy", "confirm_signal", { signal_id: baby.id });
+    assertEquals((await sql`select photo_path from life_events where id = ${cb.data.life_event}`)[0].photo_path, saved[0]);
+    assert(!(await call("roy", "dismiss_signal", { signal_id: move.id })).isError);
+    await sql`insert into storage.objects (bucket_id, name, created_at) values ('signal-photos', ${saved[1]}, now() - interval '1 hour'),
+                                                                        ('signal-photos', ${saved[0]}, now() - interval '1 hour')`;
+    assertEquals((await sql`select orphan_signal_photos() as p`).map((r) => r.p), [saved[1]], "only the dismissed one is orphaned");
+    await sql.begin(async (tx) => { await tx`set local storage.allow_delete_query = 'true'`; await tx`delete from storage.objects where bucket_id = 'signal-photos'`; });
   } finally {
     await sql`delete from life_events where source = 'muse'`; await sql`delete from pending_signals`;
     await sql`delete from mcp_tokens where kind = 'muse'`;
@@ -602,4 +622,13 @@ Deno.test("Data requests: Claude logs, admin lists, summary never has ratings, C
   assert(a.data.some((x: { what: string }) => x.what === "data request summary"));
   assert(!tools.some((t) => /delete|complete_data/.test(t.name)), "no tool deletes a person");
   await sql`delete from data_requests where id = ${r.data.request_id}`;
+});
+
+Deno.test("Muse photo links: public https hosts only", async () => {
+  const { allowedPhotoUrl } = await import("./photos.ts");
+  assert(allowedPhotoUrl("https://scontent.xx.fbcdn.net/v/t1/abc.jpg?x=1"));
+  for (const bad of ["http://cdn.example.com/a.jpg", "https://127.0.0.1/a.jpg", "https://localhost/a.jpg", "https://[::1]/a.jpg",
+                     "https://user:pw@cdn.example.com/a.jpg", "https://cdn.example.com:8443/a.jpg", "https://x.supabase.co/a.jpg", "https://intranet/a.jpg"]) {
+    assert(!allowedPhotoUrl(bad), bad);
+  }
 });

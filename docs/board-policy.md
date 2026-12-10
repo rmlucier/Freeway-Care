@@ -8,6 +8,7 @@
 - Basics from Planning Center: name, phone, email, household, birthdays, first visit, groups, serving, attendance.
 - Who talked with whom, and when (not what was said). It is visible to all pastors, so we hold each other accountable.
 - With a person's spoken OK ("I keep a few notes so I can pray for you and remember what matters to you. Is that okay?"), pastors may keep prayer requests and private notes. The consent is logged with the date and the pastor.
+- Life events people share publicly (a new baby, a move, a loss), noticed by an assistant (Muse): who, what, when, a link, and sometimes one photo from the post. Nothing is used until a pastor confirms who it is. Photos are stored privately, seen only by pastors, and deleted if the event is dismissed or the person asks to be removed. We never keep the post's text or private messages.
 - Two internal ratings help pastors see who needs care: a **Care Level** and a **Connectedness ring**. They always show the reasons. Only pastors and staff see them, and they are never shown to the person, sent, or exported.
 
 **What we never keep:** the words of any text message, and any giving or donation data.

@@ -3,6 +3,9 @@ package church.freeway.care.ui
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.graphics.asImageBitmap
+import io.github.jan.supabase.auth.auth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
@@ -40,7 +43,7 @@ fun SignalCards() {
     var reload by remember { mutableIntStateOf(0) }
     var rows by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
     LaunchedEffect(reload) {
-        rows = runCatching { sb.from("pending_signals").select(Columns.raw("id,name,event_type,event_date,source_url,suggested_person_id")) {
+        rows = runCatching { sb.from("pending_signals").select(Columns.raw("id,name,event_type,event_date,source_url,suggested_person_id,photo_path")) {
             filter { eq("status", "pending") } }.decodeList<JsonObject>() }.getOrDefault(emptyList())
     }
     if (rows.isEmpty()) return
@@ -50,6 +53,7 @@ fun SignalCards() {
             Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 Column(Modifier.padding(12.dp)) {
                     Text("${r.s("name")}: ${r.s("event_type")?.replace('_', ' ')}" + (r.s("event_date")?.let { " · ${shortDate(it)}" } ?: ""))
+                    r.s("photo_path")?.let { SignalPhoto(it) }
                     Row {
                         r.s("source_url")?.let { u -> TextButton(onClick = { uri.openUri(u) }) { Text("See post") } }
                         if (r.s("suggested_person_id") != null) TextButton(onClick = { scope.launch {
@@ -62,4 +66,46 @@ fun SignalCards() {
             }
         }
     }
+}
+
+/** A Muse photo from the private signal-photos bucket (pastoral staff only, by storage policy). */
+@Composable
+fun SignalPhoto(path: String) {
+    val ctx = LocalContext.current
+    var bmp by remember(path) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(path) {
+        bmp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val token = ctx.app.supabase.auth.currentSessionOrNull()?.accessToken ?: return@runCatching null
+                val c = java.net.URL(church.freeway.care.BuildConfig.SUPABASE_URL.trimEnd('/') + "/storage/v1/object/authenticated/signal-photos/" + path)
+                    .openConnection() as java.net.HttpURLConnection
+                c.setRequestProperty("Authorization", "Bearer $token")
+                c.setRequestProperty("apikey", church.freeway.care.BuildConfig.SUPABASE_ANON_KEY)
+                c.inputStream.use { android.graphics.BitmapFactory.decodeStream(it) }
+            }.getOrNull()
+        }
+    }
+    bmp?.let { androidx.compose.foundation.Image(it.asImageBitmap(), contentDescription = "Photo from the post",
+        modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp).padding(vertical = 6.dp),
+        contentScale = androidx.compose.ui.layout.ContentScale.Fit) }
+}
+
+/** Admin: make Muse's connector link. Shown once, copied to the clipboard as sensitive; only its hash is stored. */
+@Composable
+fun ConnectMuse() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var msg by remember { mutableStateOf<String?>(null) }
+    TextButton(onClick = { scope.launch {
+        msg = runCatching {
+            val tok = ctx.app.supabase.postgrest.rpc("issue_muse_token", buildJsonObject { put("p_label", "Muse") }).decodeAs<String>()
+            val url = church.freeway.care.BuildConfig.SUPABASE_URL.trimEnd('/') + "/functions/v1/mcp/" + tok
+            val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+            val clip = android.content.ClipData.newPlainText("Muse link", url)
+            clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+            cm.setPrimaryClip(clip)
+            "Copied. In Muse: Settings → Connectors → Add custom connector → paste. Making another link later adds a new one; old links keep working until revoked."
+        }.getOrElse { "Couldn't make the link (admin only)." }
+    } }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Connect Muse (copies a link)") }
+    msg?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp)) }
 }
