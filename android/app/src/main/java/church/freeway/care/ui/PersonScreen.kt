@@ -66,7 +66,7 @@ fun PersonScreen(id: String, onNote: (String) -> Unit, onOpenPerson: (String) ->
         Column(Modifier.padding(Space.l)) {
             val name = listOfNotNull(p.s("nickname") ?: p.s("first_name"), p.s("last_name")).joinToString(" ")
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l)) {
-                PersonAvatar(name, Modifier.shared("avatar-$id"), size = 64.dp)
+                Avatar(p.s("photo_url"), name, 64, Modifier.shared("avatar-$id"))
                 Column {
                     Text(name, style = MaterialTheme.typography.headlineSmall)
                     listOfNotNull(p.s("path_stage"), p.s("next_step")).takeIf { it.isNotEmpty() }?.let {

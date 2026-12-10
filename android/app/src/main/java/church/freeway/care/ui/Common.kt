@@ -1,5 +1,8 @@
 package church.freeway.care.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.size
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -83,3 +86,18 @@ fun Context.openDialer(phone: String) =
     startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
 fun shortDate(iso: String?): String = iso?.take(10) ?: ""
+
+
+/** PCO profile photo (public PCO avatar URL), or initials when there isn't one. */
+@androidx.compose.runtime.Composable
+fun Avatar(url: String?, name: String, size: Int = 40, modifier: Modifier = Modifier) {
+    val m = modifier.size(size.dp).clip(androidx.compose.foundation.shape.CircleShape)
+    if (url != null) coil.compose.AsyncImage(model = url, contentDescription = null, modifier = m,
+        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+    else androidx.compose.foundation.layout.Box(m.background(androidx.compose.material3.MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = androidx.compose.ui.Alignment.Center) {
+        androidx.compose.material3.Text(name.split(" ").mapNotNull { it.firstOrNull()?.uppercase() }.take(2).joinToString(""),
+            color = androidx.compose.material3.MaterialTheme.colorScheme.onPrimaryContainer,
+            style = if (size >= 56) androidx.compose.material3.MaterialTheme.typography.titleLarge else androidx.compose.material3.MaterialTheme.typography.labelLarge)
+    }
+}

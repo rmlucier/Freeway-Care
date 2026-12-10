@@ -103,13 +103,14 @@ private fun TodayCard(item: JsonObject, pinned: Boolean, repo: Repo, onOpenPerso
     val suggest = item.s("suggest") ?: "text"
     var phone by remember { mutableStateOf<String?>(null) }
     var doNotText by remember { mutableStateOf(false) }
-    LaunchedEffect(id) { ctx.app.db.people().get(id)?.let { phone = it.phoneE164; doNotText = it.doNotText } }
+    var photo by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(id) { ctx.app.db.people().get(id)?.let { phone = it.phoneE164; doNotText = it.doNotText; photo = it.photoUrl } }
     val name = item.s("name") ?: ""
     // Whole card opens the person: one tap instead of hunting for the name.
     ElevatedCard(onClick = { onOpenPerson(id) }, modifier = Modifier.fillMaxWidth().padding(vertical = Space.xs + 2.dp)) {
         Column(Modifier.padding(Space.l)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
-                PersonAvatar(name, Modifier.shared("avatar-$id"))
+                Avatar(photo, name, 40, Modifier.shared("avatar-$id"))
                 Column {
                     Text(name, style = MaterialTheme.typography.titleMedium)
                     Text(item.s("reason") ?: "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

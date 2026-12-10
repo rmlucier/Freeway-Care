@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface PeopleDao {
-    @Query("select * from people where status not in ('moved','left','deceased') order by firstName, lastName")
+    @Query("select * from people where status not in ('moved','left','deceased') and archived = 0 order by firstName, lastName")
     fun observeAll(): Flow<List<PersonEntity>>
 
     @Upsert
@@ -73,7 +73,7 @@ interface PendingNoteDao {
     suspend fun remove(ids: List<String>)
 }
 
-@Database(entities = [PersonEntity::class, PendingContactEntity::class, SyncStateEntity::class, PendingNoteEntity::class], version = 2, exportSchema = true)
+@Database(entities = [PersonEntity::class, PendingContactEntity::class, SyncStateEntity::class, PendingNoteEntity::class], version = 3, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun people(): PeopleDao
     abstract fun pendingContacts(): PendingContactDao
@@ -81,11 +81,19 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun pendingNotes(): PendingNoteDao
 
     companion object {
+        /** v3: PCO photo + archived flag. Resets the people cursor so every row re-syncs with the new columns. */
+        val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE people ADD COLUMN photoUrl TEXT")
+                db.execSQL("ALTER TABLE people ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("DELETE FROM sync_state WHERE `key` = 'people_cursor'")
+            }
+        }
         @Volatile private var instance: AppDatabase? = null
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context, AppDatabase::class.java, "freeway-care.db")
                 // v1 never shipped to anyone; the people table is a cache that refills on sync.
-                .fallbackToDestructiveMigrationFrom(1).build().also { instance = it }
+                .fallbackToDestructiveMigrationFrom(1).addMigrations(MIGRATION_2_3).build().also { instance = it }
         }
     }
 }

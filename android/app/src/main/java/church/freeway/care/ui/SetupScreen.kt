@@ -91,6 +91,7 @@ fun SetupScreen(isStaff: Boolean, onSignOut: () -> Unit, isFamily: Boolean = fal
         HorizontalDivider()
         if (onAdmin != null) {
             SectionTitle("Admin")
+            TextButton(onClick = { onAdmin("cleanup") }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Clean up people (archive the long gone)") }
             TextButton(onClick = { onAdmin("datarequests") }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Data requests") }
             TextButton(onClick = { onAdmin("audit") }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Audit log") }
             ConnectMuse()

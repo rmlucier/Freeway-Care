@@ -73,7 +73,7 @@ fun PeopleScreen(onOpenPerson: (String) -> Unit) {
                 // Filtering slides rows into place instead of jumping.
                 ListItem(headlineContent = { Text(p.displayName) },
                     supportingContent = { Text(p.status.replaceFirstChar { it.uppercase() }, color = MaterialTheme.colorScheme.onSurfaceVariant) },
-                    leadingContent = { PersonAvatar(p.displayName, Modifier.shared("avatar-${p.id}")) },
+                    leadingContent = { Avatar(p.photoUrl, p.displayName, 40, Modifier.shared("avatar-${p.id}")) },
                     trailingContent = { bands[p.id]?.let { BandDot(it) } },
                     modifier = Modifier.animateItem().enterAnim(i).clickable { onOpenPerson(p.id) })
             }

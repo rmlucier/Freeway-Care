@@ -258,7 +258,7 @@ fun HomeScreen() {
                 route.startsWith("person") -> "Person"; route.startsWith("note") -> "Quick note"
                 route == "people" -> "People"; route == "prayer" -> "Prayer"
                 route == "promises" -> "Promises"; route.startsWith("batch") -> "Batches"; route == "summary" -> "This week"
-                route == "setup" -> "Setup"; route == "levels" -> "Care levels"; route == "rings" -> "Rings"; route == "vibe" -> "Vibe check"; route == "network" -> "Network"; route == "events" -> "Events"; route == "caretasks" -> "Care tasks"; route.startsWith("event/") -> "Who to invite"; route == "checkin" -> "Sunday check-in"; route == "share" -> "Who was that with?"; route == "families" -> "Families"; route.startsWith("family/") -> "Family"; route == "cue" -> "Parent cue"; route == "datarequests" -> "Data requests"; route == "audit" -> "Audit log"; route == "lpeople" -> "My people"; route.startsWith("lperson/") -> "Person"; else -> "Today" }) },
+                route == "setup" -> "Setup"; route == "levels" -> "Care levels"; route == "rings" -> "Rings"; route == "vibe" -> "Vibe check"; route == "network" -> "Network"; route == "events" -> "Events"; route == "caretasks" -> "Care tasks"; route.startsWith("event/") -> "Who to invite"; route == "checkin" -> "Sunday check-in"; route == "share" -> "Who was that with?"; route == "families" -> "Families"; route.startsWith("family/") -> "Family"; route == "cue" -> "Parent cue"; route == "datarequests" -> "Data requests"; route == "audit" -> "Audit log"; route == "cleanup" -> "Clean up people"; route == "lpeople" -> "My people"; route.startsWith("lperson/") -> "Person"; else -> "Today" }) },
                 navigationIcon = { if (nav.previousBackStackEntry != null && route !in TOP_ROUTES) androidx.compose.material3.IconButton(onClick = { nav.popBackStack() }) {
                     androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
                 actions = {
@@ -304,6 +304,7 @@ fun HomeScreen() {
             composable("caretasks") { CareTasksScreen() }
             composable("datarequests") { DataRequestsScreen() }
             composable("audit") { AuditLogScreen() }
+            composable("cleanup") { CleanupScreen() }
             composable("lpeople") { LeaderPeopleScreen(onOpen = { nav.navigate("lperson/$it") }) }
             composable("lperson/{id}") { e -> LeaderPersonScreen(e.arguments?.getString("id") ?: "") }
             composable("ftoday") { FamilyTodayScreen(onOpenFamily = { nav.navigate("family/$it") }, onCue = { nav.navigate("cue") }) }
@@ -325,7 +326,10 @@ fun HomeScreen() {
                 onReplay = { firstLoad = false; orientLoad++ }, onSignOut = {
                 scope.launch {
                     // Signing out wipes the phone copy. Nothing pastoral stays on a signed-out device.
-                    withContext(Dispatchers.IO) { app.db.clearAllTables() }
+                    withContext(Dispatchers.IO) {
+                        app.db.clearAllTables()
+                        coil.Coil.imageLoader(app).let { it.diskCache?.clear(); it.memoryCache?.clear() }   // cached photos too
+                    }
                     app.supabase.auth.signOut()
                 }
             }) }

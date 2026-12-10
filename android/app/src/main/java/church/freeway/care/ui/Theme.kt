@@ -137,13 +137,3 @@ fun Modifier.enterAnim(index: Int): Modifier {
     }
     return this.graphicsLayer { alpha = a.value; translationY = (1f - a.value) * 16.dp.toPx() }
 }
-
-/** Initials in a soft circle. Stands in until PCO photos are on the phone. */
-@Composable
-fun PersonAvatar(name: String, modifier: Modifier = Modifier, size: Dp = 40.dp) {
-    val initials = name.split(" ").filter { it.isNotBlank() }.take(2).joinToString("") { it.first().uppercase() }
-    Box(modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
-        Text(initials, color = MaterialTheme.colorScheme.onPrimaryContainer,
-            style = if (size >= 56.dp) MaterialTheme.typography.titleLarge else MaterialTheme.typography.labelLarge)
-    }
-}
