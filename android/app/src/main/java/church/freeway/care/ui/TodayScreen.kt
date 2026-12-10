@@ -48,6 +48,7 @@ fun TodayScreen(onOpenPerson: (String) -> Unit, onNote: (String) -> Unit, onSumm
         if (onEvents != null) TextButton(onClick = onEvents) { Text("Events") }
         if (onCareTasks != null) TextButton(onClick = onCareTasks) { Text("Care tasks") }
     }
+    OrientationCards()
     MyCircleCards()
     MilestoneCards(onOpenPerson)
     LeaderCheckinCards(onOpenPerson)
