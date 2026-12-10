@@ -82,3 +82,8 @@ Before any church-wide text about an event, ask Claude for broadcast_exclusions 
 - **Daily (each pastor):** "Call push_followups and fold any due follow-ups into today's list."
 
 **Push response page hosting (one time):** the page is `web/push/index.html` (static). Host it (Vercel or GitHub Pages) at a URL ending in `/push/`, then tell Claude `set_push_page_url`. Supabase only serves HTML on a custom domain, so the page can't live on the Edge Function itself.
+
+**Integrations (step 21)**
+- **Daily 6:05 and 13:00, each pastor (needs the Google Calendar connector in that pastor's Claude):** "Read my Google Calendar for the last 2 days and the next 7. Call sync_calendar_meetings with those events (id, title, start, end, location, attendee emails). For each newly held meeting, ask me how it went and offer a quick note."
+- **Daily 6:10, each pastor (needs the Block Scheduling connector):** "Call board_items from Freeway Care. Check my board for matching items, then add the missing ones with add_items. Never put prayer, notes, or ratings on the board."
+- **Mondays 8:00, Roy:** "Call pco_guest_workflow (dry_run first and show me), then run it." Give the workflow number once.

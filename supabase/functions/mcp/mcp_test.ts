@@ -511,3 +511,41 @@ Deno.test("Pushes: plan, launch with personal links, file responses, follow-ups,
     await sql`update churches set push_page_url = null`;
   }
 });
+
+Deno.test("Integrations: calendar meetings, board items, PCO guest workflow", async () => {
+  const posted: string[] = [];
+  const h2 = makeHandler(sql, { pcoCreds: { appId: "a", secret: "b" }, pcoFetch: async (url: string, init: RequestInit) => {
+    posted.push(url + " " + init.body); return new Response(JSON.stringify({ data: { id: "card1" } }), { status: 201 }); } });
+  const call2 = async (name: string, args: Record<string, unknown>) => {
+    const res = await h2(new Request("http://x/functions/v1/mcp", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tok.roy}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) }));
+    const r = (await res.json()).result; return { isError: !!r.isError, text: r.content[0].text, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  try {
+    const iso = (h: number) => new Date(Date.now() + h * 3600000).toISOString();
+    const s = await call("roy", "sync_calendar_meetings", { events: [
+      { id: "g1", title: "Coffee with Mark Mockup", start: iso(-26), end: iso(-25) },
+      { id: "g2", title: "Lunch w/ Frank", start: iso(48), end: iso(49) },
+      { id: "g3", title: "Dentist", start: iso(-5) }] });
+    assert(!s.isError, s.text);
+    assertEquals(s.data.held.length, 1, s.text); assertEquals(s.data.planned.length, 1, s.text); assertEquals(s.data.unmatched_events, 1);
+    const again = await call("roy", "sync_calendar_meetings", { events: [{ id: "g1", title: "Coffee with Mark Mockup", start: iso(-26), end: iso(-25) }] });
+    assertEquals(again.data.held.length, 0, "already synced");
+    const [sn] = await sql`select reason from snoozes where person_id = '00000000-0000-0000-0000-000000000011'`;
+    assertEquals(sn?.reason, "meeting planned", "planned meeting quiets picks");
+    const b = await call("roy", "board_items");
+    assert(!b.isError && Array.isArray(b.data), b.text);
+
+    await sql`update people set first_visit_on = current_date - 50, pco_id = 'pco-sally' where id = '00000000-0000-0000-0000-000000000009'`;
+    const dry = await call2("pco_guest_workflow", { workflow_id: "123", dry_run: true });
+    assert(dry.data.would_add.some((g: { name: string }) => g.name === "Sally Sample"), dry.text);
+    const run = await call2("pco_guest_workflow", {});
+    assert(run.data.added.includes("Sally Sample") && posted[0].includes("/workflows/123/cards") && posted[0].includes("pco-sally"), run.text);
+    assertEquals((await call2("pco_guest_workflow", {})).data.added.length, 0, "each guest once");
+  } finally {
+    await sql`delete from meetings where source = 'calendar'`; await sql`delete from snoozes`; await sql`delete from pco_workflow_cards`;
+    await sql`delete from contact_events where source = 'manual' and channel = 'in_person'`;
+    await sql`update people set first_visit_on = current_date - 10, pco_id = null where id = '00000000-0000-0000-0000-000000000009'`;
+    await sql`update churches set pco_guest_workflow_id = null`;
+  }
+});

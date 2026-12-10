@@ -1911,6 +1911,93 @@ const pushTools: Tool[] = [
   },
 ];
 
+// ── Integrations (§10): Google Calendar via Claude's calendar connector, Block Scheduling board, PCO Workflows ──
+function meetingKind(title: string): string {
+  const t = title.toLowerCase();
+  if (/coffee|biggby|starbucks|latte/.test(t)) return "coffee";
+  if (/breakfast|lunch|dinner|meal/.test(t)) return "meal";
+  if (/hospital|surgery|er\b/.test(t)) return "hospital";
+  if (/visit|house|home/.test(t)) return "home_visit";
+  if (/church|office/.test(t)) return "at_church";
+  return "other";
+}
+
+const integrationTools: Tool[] = [
+  {
+    name: "sync_calendar_meetings",
+    description: "Pass the pastor's Google Calendar events (read with the Google Calendar connector, last 2 days and next 7). Events naming one of their people (attendee email, full name, or a unique first name) are logged as meetings: past ones as held (an in-person conversation), future ones as planned (which quiets 'text them' picks until then). Already-synced events are skipped. Ask the pastor the follow-up question for each newly held meeting, e.g. \"How'd coffee with Mark go?\", and offer a quick note.",
+    inputSchema: obj({ events: { type: "array", items: obj({ id: { type: "string" }, title: { type: "string" }, start: { type: "string" }, end: { type: "string" },
+      location: { type: "string" }, attendees: { type: "array", items: { type: "string" } } }, ["id", "title", "start"]) } }, ["events"]),
+    run: async (tx, a) => {
+      const held: string[] = [], planned: string[] = [], ambiguous: string[] = []; let unmatched = 0;
+      for (const e of (a.events as Args[]) ?? []) {
+        const id = str(e, "id")!, title = str(e, "title")!, start = str(e, "start")!, end = str(e, "end", false) ?? start;
+        if (isNaN(Date.parse(start))) continue;
+        const m = await tx`select person_id, name from match_calendar_people(${title}, ${(e.attendees as string[] | undefined) ?? []})`;
+        if (m.length === 0) { unmatched++; continue; }
+        if (m.length > 1) { ambiguous.push(`${title} (${m.map((x) => x.name).join(", ")})`); continue; }
+        const past = Date.parse(end) <= Date.now();
+        const [ex] = await tx`select id, planned from meetings where pastor_id = auth.uid() and calendar_event_id = ${id}`;
+        if (ex) {
+          if (ex.planned && past) { await tx`update meetings set planned = false, met_at = ${start}::timestamptz where id = ${ex.id}`; held.push(`${m[0].name}: ${title}`); }
+          continue;
+        }
+        await tx`insert into meetings (person_id, kind, place, met_at, planned, source, calendar_event_id)
+                 values (${m[0].person_id}, ${meetingKind(title)}, ${str(e, "location", false)}, ${start}::timestamptz, ${!past}, 'calendar', ${id})`;
+        (past ? held : planned).push(`${m[0].name}: ${title}`);
+      }
+      return { held, planned, ambiguous, unmatched_events: unmatched };
+    },
+  },
+  {
+    name: "board_items",
+    description: "Today's picks and the pastor's promises due in the next 7 days, shaped for the Block Scheduling board (title, notes, dueDate, realm 'church'). Pass them to the board's add_items after checking the board for duplicates. Never put prayer, pressure points, notes, or ratings on the board.",
+    inputSchema: obj({}),
+    run: async (tx, _a, c) => {
+      const today = new Date().toISOString().slice(0, 10);
+      const picks = await tx`select name, reason, suggest from get_today() where name is not null`;
+      const promises = await tx`select concat_ws(' ', coalesce(p.nickname, p.first_name), p.last_name) as person, pr.promise, pr.due_on
+                                from promises pr join people p on p.id = pr.person_id
+                                where pr.author_pastor = ${c.pastorId} and pr.status = 'open' and pr.due_on <= current_date + 7 order by pr.due_on`;
+      return [
+        ...picks.map((r) => ({ title: `${r.suggest === "call" ? "Call" : "Text"} ${r.name}`, notes: r.reason, dueDate: today, realm: "church", type: "task" })),
+        ...promises.map((r) => ({ title: `${r.promise} (${r.person})`, notes: "Promise from Freeway Care", dueDate: r.due_on, realm: "church", type: "task" })),
+      ];
+    },
+  },
+  {
+    name: "pco_guest_workflow",
+    description: "Admin: put guests who hit 6 weeks without connecting (no group or team, fewer than 3 Sundays) on a PCO People workflow so staff see them in PCO. Give workflow_id the first time (the number in the workflow's PCO URL). dry_run lists who would be added. Each guest is added once.",
+    inputSchema: obj({ workflow_id: { type: "string" }, dry_run: { type: "boolean" } }),
+    runSystem: async (sql, a, c, deps) => {
+      const wf = str(a, "workflow_id", false);
+      if (wf && !/^\d+$/.test(wf)) throw new ToolError("workflow_id is the number in the workflow's PCO URL.");
+      if (wf) await sql`update churches set pco_guest_workflow_id = ${wf} where id = ${c.churchId}`;
+      const [ch] = await sql`select pco_guest_workflow_id as w from churches where id = ${c.churchId}`;
+      if (!ch.w) throw new ToolError("Which PCO workflow? Give workflow_id (the number in its PCO URL).");
+      const guests = await sql`select g.* from guests_unconnected(${c.churchId}) g
+                               where not exists (select 1 from pco_workflow_cards w where w.person_id = g.person_id and w.workflow_id = ${ch.w})`;
+      if (bool(a, "dry_run")) return { workflow_id: ch.w, would_add: guests.map((g) => ({ name: g.name, first_visit_on: g.first_visit_on, sundays: g.sundays })) };
+      const creds = deps.pcoCreds ?? { appId: Deno.env.get("PCO_APP_ID") ?? "", secret: Deno.env.get("PCO_SECRET") ?? "" };
+      if (!creds.appId || !creds.secret) throw new ToolError("PCO isn't connected yet: PCO_APP_ID and PCO_SECRET are missing from Supabase secrets.");
+      const f = deps.pcoFetch ?? fetch;
+      const added: string[] = [], failed: string[] = [];
+      for (const g of guests) {
+        const res = await f(`https://api.planningcenteronline.com/people/v2/workflows/${ch.w}/cards`, {
+          method: "POST", headers: { authorization: "Basic " + btoa(`${creds.appId}:${creds.secret}`), "content-type": "application/json" },
+          body: JSON.stringify({ data: { type: "WorkflowCard", attributes: { person_id: g.pco_id } } }),
+        });
+        if (!res.ok) { failed.push(`${g.name} (${res.status})`); continue; }
+        const card = await res.json().catch(() => ({}));
+        await sql`insert into pco_workflow_cards (church_id, person_id, workflow_id, pco_card_id) values (${c.churchId}, ${g.person_id}, ${ch.w}, ${card?.data?.id ?? null})
+                  on conflict do nothing`;
+        added.push(g.name);
+      }
+      return { workflow_id: ch.w, added, failed };
+    },
+  },
+];
+
 // ── Leader care (§10d.7) and the board snapshot (§10d.8) ──
 const leaderTools: Tool[] = [
   {
@@ -2157,4 +2244,4 @@ const familyTools: Tool[] = [
   },
 ];
 
-export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools, ...careTools, ...ringTools, ...networkTools, ...eventTools, ...circleTools, ...prayerTeamTools, ...leaderTools, ...commsTools, ...pushTools, ...familyTools];
+export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools, ...careTools, ...ringTools, ...networkTools, ...eventTools, ...circleTools, ...prayerTeamTools, ...leaderTools, ...commsTools, ...pushTools, ...integrationTools, ...familyTools];
