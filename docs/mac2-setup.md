@@ -93,7 +93,7 @@ Before any church-wide text about an event, ask Claude for broadcast_exclusions 
 ## 7. Dev machine (build and test the app here)
 Two clones: `~/Code/Freeway-Care` is for development. `~/freeway-care` stays on `main` and only runs the timers.
 Tools load from `~/.config/freeway-dev.sh` (Java 17, Android SDK, Homebrew, Docker socket). The Supabase CLI is pinned to 3.5.0.
-Mac 2 has 8 GB of memory, so run the emulator or the local database, not both.
+Mac 2 has 8 GB of memory, so don't run the emulator beside the full local Supabase. The trimmed one below is fine.
 ```
 # App: build, test, open in the emulator
 cd ~/Code/Freeway-Care/android && ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest
@@ -107,5 +107,11 @@ adb emu kill
 cd ~/Code/Freeway-Care && colima start && npx supabase db start
 ops/test-db.sh && ops/test-mcp.sh      # test-mcp needs the fresh database test-db leaves
 colima stop
+
+# Signed-in app with fake people: sign-in and data services only, then build and open the app as above
+colima start && npx supabase stop   # a database-only start blocks the next line
+npx supabase start -x studio,logflare,vector,imgproxy,storage-api,realtime,edge-runtime,postgres-meta,mailpit,supavisor
+npx supabase status                 # publishable key goes in android/local.properties as SUPABASE_ANON_KEY
 ```
+Sign in with a seed login from the README. Only debug builds may use http, and only to 10.0.2.2 (this Mac, seen from the emulator).
 `android/local.properties` (git-ignored) points the app at local Supabase, never prod.

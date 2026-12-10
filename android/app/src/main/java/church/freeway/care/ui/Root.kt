@@ -80,7 +80,8 @@ fun FreewayCareRoot(onUnlock: () -> Unit) {
     val status by app.supabase.auth.sessionStatus.collectAsState()
     val locked by AppLock.locked.collectAsState()
     val setPw by LaunchRequest.setPassword.collectAsState()
-    FreewayTheme {
+    // Surface sets the theme's background and text colour. Without it, sign-in and orientation show black text in dark mode.
+    FreewayTheme { androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         when (status) {
             is SessionStatus.Initializing -> Centered { CircularProgressIndicator() }
             // The lock covers the app instead of replacing it, so unlocking lands exactly where you left off
@@ -94,7 +95,7 @@ fun FreewayCareRoot(onUnlock: () -> Unit) {
                 }
             else -> LoginScreen()
         }
-    }
+    } }
 }
 
 

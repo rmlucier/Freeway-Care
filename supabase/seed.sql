@@ -2,17 +2,19 @@
 -- Logins (local only): roy@example.test / elissa@example.test / staff@example.test,
 -- password "practice-only". These accounts exist only in local Supabase.
 
+-- The token columns must be '' and not null, or local sign-in fails with a 500.
 insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at,
-                        created_at, updated_at, raw_app_meta_data, raw_user_meta_data)
+                        created_at, updated_at, raw_app_meta_data, raw_user_meta_data,
+                        confirmation_token, recovery_token, email_change, email_change_token_new)
 values
   ('00000000-0000-0000-0000-0000000000a1','00000000-0000-0000-0000-000000000000','authenticated','authenticated',
-   'roy@example.test', crypt('practice-only', gen_salt('bf')), now(), now(), now(), '{"provider":"email","providers":["email"]}', '{}'),
+   'roy@example.test', crypt('practice-only', gen_salt('bf')), now(), now(), now(), '{"provider":"email","providers":["email"]}', '{}', '', '', '', ''),
   ('00000000-0000-0000-0000-0000000000a2','00000000-0000-0000-0000-000000000000','authenticated','authenticated',
-   'elissa@example.test', crypt('practice-only', gen_salt('bf')), now(), now(), now(), '{"provider":"email","providers":["email"]}', '{}'),
+   'elissa@example.test', crypt('practice-only', gen_salt('bf')), now(), now(), now(), '{"provider":"email","providers":["email"]}', '{}', '', '', '', ''),
   ('00000000-0000-0000-0000-0000000000a3','00000000-0000-0000-0000-000000000000','authenticated','authenticated',
-   'staff@example.test', crypt('practice-only', gen_salt('bf')), now(), now(), now(), '{"provider":"email","providers":["email"]}', '{}'),
+   'staff@example.test', crypt('practice-only', gen_salt('bf')), now(), now(), now(), '{"provider":"email","providers":["email"]}', '{}', '', '', '', ''),
   ('00000000-0000-0000-0000-0000000000b1','00000000-0000-0000-0000-000000000000','authenticated','authenticated',
-   'other-church@example.test', crypt('practice-only', gen_salt('bf')), now(), now(), now(), '{"provider":"email","providers":["email"]}', '{}');
+   'other-church@example.test', crypt('practice-only', gen_salt('bf')), now(), now(), now(), '{"provider":"email","providers":["email"]}', '{}', '', '', '', '');
 
 insert into public.churches (id, name, state) values
   ('00000000-0000-0000-0000-00000000c001', 'Freeway Church (practice)', 'MI'),
