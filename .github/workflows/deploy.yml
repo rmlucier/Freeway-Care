@@ -11,6 +11,7 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     environment: production        # add a required reviewer (Roy) in repo Settings → Environments
+    permissions: { contents: write }   # publishes the "latest" APK release
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
@@ -42,3 +43,18 @@ jobs:
       - name: Deploy invite API
         if: steps.gate.outputs.go == 'true' && hashFiles('supabase/functions/invite/index.ts') != ''
         run: supabase functions deploy invite --use-api --yes
+      - uses: actions/setup-java@v4
+        if: steps.gate.outputs.go == 'true'
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.gate.outputs.go == 'true'
+      - name: Build the signed app and hand it to the in-app updater
+        if: steps.gate.outputs.go == 'true'
+        run: ops/publish-app.sh
+      - name: Publish the "latest" release (first install)
+        if: steps.gate.outputs.go == 'true'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest FreewayCare.apk --title "Freeway Care (latest build)" \
+            --notes "Built from ${GITHUB_SHA::7}. Open this page on your phone and tap FreewayCare.apk to install. After that, the app updates itself."

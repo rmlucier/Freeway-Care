@@ -23,13 +23,29 @@ android {
         applicationId = "church.freeway.care"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        // CI (ops/publish-app.sh) stamps each release; the in-app updater compares versionCode.
+        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 1
+        versionName = "0.1.$versionCode"
         buildConfigField("String", "SUPABASE_URL", "\"${cfg("SUPABASE_URL")}\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${cfg("SUPABASE_ANON_KEY")}\"")
     }
+    signingConfigs {
+        // One permanent key so each new APK installs as an update over the last (kept by ops/publish-app.sh).
+        // Builds without it (PRs, local) fall back to the debug key.
+        create("release") {
+            val path = System.getenv("FREEWAY_KEYSTORE_PATH")
+            if (path != null && file(path).exists()) {
+                storeFile = file(path)
+                storePassword = System.getenv("FREEWAY_KEYSTORE_PASSWORD")
+                keyAlias = "freeway"
+                keyPassword = System.getenv("FREEWAY_KEYSTORE_PASSWORD")
+            } else {
+                initWith(getByName("debug"))
+            }
+        }
+    }
     buildTypes {
-        release { isMinifyEnabled = false }
+        release { isMinifyEnabled = false; signingConfig = signingConfigs.getByName("release") }
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
