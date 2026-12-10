@@ -374,3 +374,23 @@ Deno.test("My circle is private; care tasks with volunteers", async () => {
   await sql`delete from care_tasks`; await sql`delete from my_circle`; await sql`delete from my_rhythms`; await sql`delete from asked_about_me`;
   await sql`update people set care_volunteer = false, volunteer_skills = '{}'`;
 });
+
+Deno.test("Prayer team needs permission; meetings; milestones", async () => {
+  const p = await call("roy", "add_prayer_request", { person: "Pete Practice", request: "new job" });
+  assert(!p.isError, p.text);
+  const id = (await sql`select id from prayer_requests where request = 'new job'`)[0].id;
+  assert(!(await call("roy", "add_prayer_team_member", { name: "Joan", phone: "+15550199001" })).isError);
+  assert((await call("elissa", "add_prayer_team_member", { name: "X" })).isError, "admin only");
+  assert((await call("roy", "share_with_prayer_team", { prayer_id: id, privacy: "first_name", permission_confirmed: false })).isError, "needs permission");
+  const s = await call("roy", "share_with_prayer_team", { prayer_id: id, privacy: "first_name", permission_confirmed: true });
+  assert(!s.isError, s.text);
+  assertEquals(s.data.text_shared, "Please pray: Pete — new job");
+  assert((await call("elissa", "share_with_prayer_team", { prayer_id: id, privacy: "anonymous", permission_confirmed: true })).isError, "not Elissa's");
+  assert((await call("roy", "prayer_team_digest")).data.digest.includes("new job"));
+  const m = await call("roy", "log_meeting", { person: "Frank Fixture", kind: "coffee", place: "Biggby" });
+  assert(!m.isError, m.text);
+  assert(!(await call("roy", "milestones_upcoming", {})).isError);
+  const sum = await call("roy", "get_summary_data", {});
+  assert(Array.isArray(sum.data.milestones_next_14_days));
+  await sql`delete from prayer_team`; await sql`delete from meetings`; await sql`delete from prayer_requests where request = 'new job'`;
+});
