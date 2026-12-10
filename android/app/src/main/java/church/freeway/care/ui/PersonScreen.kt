@@ -4,6 +4,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
@@ -64,12 +66,19 @@ fun PersonScreen(id: String, onNote: (String) -> Unit, onOpenPerson: (String) ->
         item(key = "header") {
             Column(Modifier.padding(Space.l)) {
                 val name = listOfNotNull(p.s("nickname") ?: p.s("first_name"), p.s("last_name")).joinToString(" ")
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l)) {
-                    Avatar(p.s("photo_url"), name, 64, Modifier.shared("avatar-$id"))
-                    Column {
-                        Text(name, style = MaterialTheme.typography.headlineSmall)
-                        listOfNotNull(p.s("path_stage"), p.s("next_step")).takeIf { it.isNotEmpty() }?.let {
-                            Text(it.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // Name card: brand-tinted, photo ringed in deep green.
+                androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(Space.l), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Space.l)) {
+                        Avatar(p.s("photo_url"), name, 72, Modifier.shared("avatar-$id")
+                            .border(3.dp, MaterialTheme.colorScheme.primary, androidx.compose.foundation.shape.CircleShape))
+                        Column {
+                            Text(name, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            listOfNotNull(p.s("path_stage")?.replaceFirstChar { it.uppercase() }, p.s("next_step")).takeIf { it.isNotEmpty() }?.let {
+                                Text(it.joinToString(" · "), style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
+                            }
                         }
                     }
                 }

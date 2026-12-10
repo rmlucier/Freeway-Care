@@ -202,3 +202,23 @@ fun Modifier.enterAnim(index: Int): Modifier {
     }
     return this.graphicsLayer { alpha = a.value; translationY = (1f - a.value) * 16.dp.toPx() }
 }
+
+/** The brand bar: deep green (#004945) with off-white content, in light and dark. */
+object BrandBar { val container = Color(0xFF004945); val content = Color(0xFFF4F4F4) }
+
+/** Light status-bar icons over the green bar; dark icons over light screens (sign-in, lock) in light mode. */
+@Composable
+fun StatusBarIcons(lightIcons: Boolean) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    if (view.isInEditMode) return
+    androidx.compose.runtime.SideEffect {
+        val window = view.context.activity()?.window ?: return@SideEffect
+        androidx.core.view.WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !lightIcons
+    }
+}
+
+/** The FC mark, tinted to the bar's content colour. */
+@Composable
+fun FcMark(modifier: Modifier = Modifier, tint: Color = BrandBar.content) = androidx.compose.foundation.Image(
+    painterResource(R.drawable.ic_fc_mark), contentDescription = null,
+    colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(tint), modifier = modifier)

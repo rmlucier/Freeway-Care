@@ -28,6 +28,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -41,6 +42,8 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -97,6 +100,7 @@ fun FreewayCareRoot(onUnlock: () -> Unit) {
 
 @Composable
 fun LoginScreen() {
+    StatusBarIcons(lightIcons = androidx.compose.foundation.isSystemInDarkTheme())
     val app = LocalContext.current.app
     val scope = rememberCoroutineScope()
     var email by rememberSaveable { mutableStateOf("") }
@@ -160,6 +164,7 @@ fun ForgotPassword(startEmail: String, onDone: () -> Unit) {
 /** After the reset link signs the person in: choose a new password before anything else. */
 @Composable
 fun SetNewPassword(onDone: () -> Unit) {
+    StatusBarIcons(lightIcons = androidx.compose.foundation.isSystemInDarkTheme())
     val app = LocalContext.current.app
     val scope = rememberCoroutineScope()
     var pw by remember { mutableStateOf("") }   // never saveable
@@ -184,6 +189,7 @@ fun SetNewPassword(onDone: () -> Unit) {
 
 @Composable
 fun LockScreen(onUnlock: () -> Unit) {
+    StatusBarIcons(lightIcons = androidx.compose.foundation.isSystemInDarkTheme())
     LaunchedEffect(Unit) { onUnlock() }
     androidx.activity.compose.BackHandler { }   // Back can't reach the app underneath while locked
     androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
@@ -263,19 +269,33 @@ fun HomeScreen() {
     val route = entry?.destination?.route ?: ""
     Scaffold(
         topBar = { Column {
-            TopAppBar(title = { Text(when {
+            StatusBarIcons(lightIcons = true)
+            val top = nav.previousBackStackEntry == null || route in TOP_ROUTES
+            val barTitle = when {
                 route.startsWith("person") -> "Person"; route.startsWith("note") -> "Quick note"
                 route == "people" -> "People"; route == "prayer" -> "Prayer"
                 route == "promises" -> "Promises"; route.startsWith("batch") -> "Batches"; route == "summary" -> "This week"
-                route == "setup" -> "Setup"; route == "levels" -> "Care levels"; route == "rings" -> "Rings"; route == "vibe" -> "Vibe check"; route == "network" -> "Network"; route == "events" -> "Events"; route == "caretasks" -> "Care tasks"; route.startsWith("event/") -> "Who to invite"; route == "checkin" -> "Sunday check-in"; route == "share" -> "Who was that with?"; route == "families" -> "Families"; route.startsWith("family/") -> "Family"; route == "cue" -> "Parent cue"; route == "datarequests" -> "Data requests"; route == "audit" -> "Audit log"; route == "cleanup" -> "Clean up people"; route == "lpeople" -> "My people"; route.startsWith("lperson/") -> "Person"; else -> "Today" }) },
-                navigationIcon = { if (nav.previousBackStackEntry != null && route !in TOP_ROUTES) androidx.compose.material3.IconButton(onClick = { nav.popBackStack() }) {
-                    androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+                route == "setup" -> "Setup"; route == "levels" -> "Care levels"; route == "rings" -> "Rings"; route == "vibe" -> "Vibe check"; route == "network" -> "Network"; route == "events" -> "Events"; route == "caretasks" -> "Care tasks"; route.startsWith("event/") -> "Who to invite"; route == "checkin" -> "Sunday check-in"; route == "share" -> "Who was that with?"; route == "families" -> "Families"; route.startsWith("family/") -> "Family"; route == "cue" -> "Parent cue"; route == "datarequests" -> "Data requests"; route == "audit" -> "Audit log"; route == "cleanup" -> "Clean up people"; route == "lpeople" -> "My people"; route.startsWith("lperson/") -> "Person"; else -> "Today" }
+            TopAppBar(
+                colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = BrandBar.container,
+                    titleContentColor = BrandBar.content, navigationIconContentColor = BrandBar.content, actionIconContentColor = BrandBar.content),
+                title = { Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Tab screens carry the FC mark; pages you drill into carry a back arrow instead.
+                    if (top) FcMark(Modifier.padding(end = Space.m).size(width = 34.dp, height = 24.dp))
+                    Text(barTitle, style = MaterialTheme.typography.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold),
+                        maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                } },
+                navigationIcon = { if (!top) androidx.compose.material3.IconButton(onClick = { nav.popBackStack() }) {
+                    androidx.compose.material3.Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
                 actions = {
-                    if ((role == "admin" || family) && !route.startsWith("batch")) TextButton(onClick = { nav.navigate("batches") }) { Text("Batches") }
-                    if (staff && route != "summary") TextButton(onClick = { nav.navigate("summary") }) { Text("This week") }
-                    if (!staff && !family && !leader && route != "rings") TextButton(onClick = { nav.navigate("rings") }) { Text("Rings") }
+                    if ((role == "admin" || family) && !route.startsWith("batch")) androidx.compose.material3.IconButton(onClick = { nav.navigate("batches") }) {
+                        androidx.compose.material3.Icon(Icons.Filled.Send, contentDescription = "Batches") }
+                    if (staff && route != "summary") androidx.compose.material3.IconButton(onClick = { nav.navigate("summary") }) {
+                        androidx.compose.material3.Icon(Icons.Filled.DateRange, contentDescription = "This week") }
+                    if (!staff && !family && !leader && route != "rings") androidx.compose.material3.IconButton(onClick = { nav.navigate("rings") }) {
+                        androidx.compose.material3.Icon(Icons.Filled.Star, contentDescription = "Rings") }
                     if (!route.startsWith("setup")) androidx.compose.material3.IconButton(onClick = { nav.navigate("setup") }) {
-                        androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Settings, contentDescription = "Setup") }
+                        androidx.compose.material3.Icon(Icons.Filled.Settings, contentDescription = "Setup") }
                 })
             church.freeway.care.update.UpdateBar()
         } },
