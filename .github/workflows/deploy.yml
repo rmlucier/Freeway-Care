@@ -33,7 +33,9 @@ jobs:
         run: supabase link --project-ref "$SUPABASE_PROJECT_REF"
       - name: Apply pending migrations
         if: steps.gate.outputs.go == 'true'
-        run: supabase db push --remote --password "$SUPABASE_DB_PASSWORD" --yes
+        # --include-all: parallel branches can land a lower-numbered migration after a higher one already ran.
+        # Every migration file runs once; file order is the same as CI tests, so only independent migrations may cross.
+        run: supabase db push --remote --password "$SUPABASE_DB_PASSWORD" --yes --include-all
       - name: Deploy Edge Functions
         if: steps.gate.outputs.go == 'true' && hashFiles('supabase/functions/mcp/index.ts') != ''
         run: supabase functions deploy mcp --use-api --no-verify-jwt --yes
