@@ -36,6 +36,14 @@ class PhoneMatchTest {
         assertEquals("c", PhoneMatch.pick(listOf(charlie, jamie), "me", "+15550100001")?.id)
     }
 
+    @Test fun staffSkipped() {
+        val elissa = p("e", "Elissa", "Demo", mine = false); val jamie = p("j", "Jamie", "Demo", mine = false).copy(phoneE164 = "+15550100002")
+        val staff = listOf("+15550100009" to "Elissa Demo")
+        assertTrue(PhoneMatch.isStaff(elissa, staff))
+        assertFalse(PhoneMatch.isStaff(jamie, staff))
+        assertTrue(PhoneMatch.isStaff(jamie, listOf("+15550100002" to "Pastor J")))
+    }
+
     @Test fun byName() {
         val people = listOf(p("d", "David", "Demo", true, nick = "Dave"), p("t", "Tina", "Testcase", false))
         assertEquals("d", PhoneMatch.byName("Dave Demo", people, "me")?.id)

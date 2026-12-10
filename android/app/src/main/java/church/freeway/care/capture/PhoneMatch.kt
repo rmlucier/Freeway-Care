@@ -53,6 +53,16 @@ object PhoneMatch {
         return pick(people.filter { it.firstName.lowercase() == n || it.nickname?.lowercase() == n }, me)
     }
 
+    /** A person who is also a pastor/staff member (same phone, or same full name). */
+    fun isStaff(p: PersonEntity, staff: List<Pair<String?, String?>>): Boolean {
+        val full = listOfNotNull(p.firstName, p.lastName).joinToString(" ").lowercase()
+        val nick = p.nickname?.let { listOfNotNull(it, p.lastName).joinToString(" ").lowercase() }
+        return staff.any { (phone, name) ->
+            (phone != null && phone == p.phoneE164) ||
+                (name != null && name.trim().lowercase().let { it == full || it == nick })
+        }
+    }
+
     /** One inbound per sender per 10 minutes: a conversation updates its notification many times. */
     fun shouldLog(lastLoggedAt: Long?, now: Long): Boolean = lastLoggedAt == null || now - lastLoggedAt >= 10 * 60_000L
 
