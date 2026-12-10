@@ -99,13 +99,13 @@ fun ConnectMuse() {
     TextButton(onClick = { scope.launch {
         msg = runCatching {
             val tok = ctx.app.supabase.postgrest.rpc("issue_muse_token", buildJsonObject { put("p_label", "Muse") }).decodeAs<String>()
-            val url = church.freeway.care.BuildConfig.SUPABASE_URL.trimEnd('/') + "/functions/v1/mcp/" + tok
             val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
-            val clip = android.content.ClipData.newPlainText("Muse link", url)
+            val clip = android.content.ClipData.newPlainText("Muse key", tok)
             clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
             cm.setPrimaryClip(clip)
-            "Copied. In Muse: Settings → Connectors → Add custom connector → paste. Making another link later adds a new one; old links keep working until revoked."
+            "Key copied. In Muse → Add custom connector: URL " + church.freeway.care.BuildConfig.SUPABASE_URL.trimEnd('/') +
+                "/functions/v1/mcp , then paste the key in API Key. A new key turns off the old one."
         }.getOrElse { "Couldn't make the link (admin only)." }
-    } }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Connect Muse (copies a link)") }
+    } }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Connect Muse (copies a new key)") }
     msg?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp)) }
 }

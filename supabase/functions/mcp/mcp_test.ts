@@ -650,3 +650,15 @@ Deno.test("Attendance pattern feeds the ring; contact log mistakes can be remove
   assertEquals((await sql`select count(*)::int as n from contact_events ce join people p on p.id = ce.person_id where p.first_name = 'Pete' and ce.channel = 'call'`)[0].n, before - 1);
   assert((await sql`select count(*)::int as n from audit_log where table_name = 'contact_events' and action = 'delete' and via = 'claude'`)[0].n >= 1, "audited");
 });
+
+Deno.test("Muse key works from an API Key field; a new key revokes the old one", async () => {
+  const [{ t: k1 }] = await sql`select issue_muse_token('Muse', '00000000-0000-0000-0000-00000000c001') as t`;
+  const list = (h: Record<string, string>) => handler(new Request("http://x/functions/v1/mcp", { method: "POST", headers: h,
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) })).then((r) => r.status);
+  assertEquals(await list({ "x-api-key": k1 }), 200);
+  assertEquals(await list({ authorization: k1 }), 200);
+  const [{ t: k2 }] = await sql`select issue_muse_token('Muse', '00000000-0000-0000-0000-00000000c001') as t`;
+  assertEquals(await list({ "x-api-key": k1 }), 401, "old key off");
+  assertEquals(await list({ authorization: `Bearer ${k2}` }), 200);
+  await sql`delete from mcp_tokens where kind = 'muse'`;
+});
