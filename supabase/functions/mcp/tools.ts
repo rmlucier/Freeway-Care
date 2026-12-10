@@ -1576,11 +1576,28 @@ const MEETING_KINDS = ["coffee", "at_church", "home_visit", "meal", "hospital", 
 const prayerTeamTools: Tool[] = [
   {
     name: "add_prayer_team_member",
-    description: "Admin only. Add a trusted member to the prayer team (not an app user). They only ever get shared requests and praise reports.",
-    inputSchema: obj({ name: { type: "string" }, phone: { type: "string" }, email: { type: "string" } }, ["name"]),
+    description: "Admin only. Add a trusted member to the prayer team (not an app user). They only ever get shared requests and praise reports. Pass person (name or id from the directory) to copy their phone and email from Planning Center; phone/email given here win. If a team entry with this name (or the person's name) already exists, it is updated instead of duplicated, so this also fixes an entry added without contact info.",
+    inputSchema: obj({ name: { type: "string", description: "Name on the team list; defaults to the person's name" }, person: P,
+                       phone: { type: "string" }, email: { type: "string" } }),
     run: async (tx, a, c) => {
       if (c.role !== "admin") throw new ToolError("Only the admin manages the prayer team.");
-      return (await tx`insert into prayer_team (name, phone_e164, email) values (${str(a, "name")}, ${str(a, "phone", false)}, ${str(a, "email", false)}) returning id, name`)[0];
+      let name = str(a, "name", false), phone = str(a, "phone", false), email = str(a, "email", false);
+      let personName: string | null = null;
+      if (str(a, "person", false)) {
+        const p = await person(tx, str(a, "person"));
+        const [d] = await tx`select phone_e164, email from people where id = ${p.id}`;
+        personName = p.name; phone ??= d?.phone_e164 ?? null; email ??= d?.email ?? null;
+      }
+      if (!name && !personName) throw new ToolError(`Give a name or a person.`);
+      const names = [name, personName].filter((x): x is string => !!x).map((x) => x.toLowerCase());
+      const [hit] = await tx`select id from prayer_team where lower(name) = any(${names}) order by created_at limit 1`;
+      const row = hit
+        ? (await tx`update prayer_team set name = ${personName ?? name}, phone_e164 = coalesce(${phone}, phone_e164),
+              email = coalesce(${email}, email), active = true where id = ${hit.id} returning id, name, phone_e164, email`)[0]
+        : (await tx`insert into prayer_team (name, phone_e164, email) values (${personName ?? name}, ${phone}, ${email})
+              returning id, name, phone_e164, email`)[0];
+      return { id: row.id, name: row.name, updated_existing: !!hit, has_phone: !!row.phone_e164, has_email: !!row.email,
+               ...(row.phone_e164 || row.email ? {} : { note: "No phone or email on file. They can't receive shares until one is added." }) };
     },
   },
   {

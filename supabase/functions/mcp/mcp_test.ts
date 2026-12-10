@@ -390,6 +390,13 @@ Deno.test("Prayer team needs permission; meetings; milestones", async () => {
   const id = (await sql`select id from prayer_requests where request = 'new job'`)[0].id;
   assert(!(await call("roy", "add_prayer_team_member", { name: "Joan", phone: "+15550199001" })).isError);
   assert((await call("elissa", "add_prayer_team_member", { name: "X" })).isError, "admin only");
+  // Added by nickname without contact, then fixed by linking the directory person: one entry, contact from people.
+  await sql`update people set phone_e164 = '+15550199002' where first_name = 'Frank' and last_name = 'Fixture'`;
+  assert(!(await call("roy", "add_prayer_team_member", { name: "Frankie F" })).isError);
+  const fx = await call("roy", "add_prayer_team_member", { name: "Frankie F", person: "Frank Fixture" });
+  assert(!fx.isError, fx.text);
+  assert(fx.data.updated_existing && fx.data.has_phone && fx.data.name === "Frank Fixture", fx.text);
+  assertEquals((await sql`select count(*)::int as n from prayer_team where name in ('Frankie F','Frank Fixture')`)[0].n, 1);
   assert((await call("roy", "share_with_prayer_team", { prayer_id: id, privacy: "first_name", permission_confirmed: false })).isError, "needs permission");
   const s = await call("roy", "share_with_prayer_team", { prayer_id: id, privacy: "first_name", permission_confirmed: true });
   assert(!s.isError, s.text);
