@@ -47,6 +47,15 @@ class RingRepo(context: Context) {
         sb.postgrest.rpc("override_ring", buildJsonObject { put("p_person", personId); put("p_ring", ring); put("p_reason", reason) })
     }
 
+    /** 1–9 inside the rings (1–3 Fringe, 4–6 Connected, 7–9 Core); null while New. */
+    suspend fun position(personId: String): Int? =
+        sb.postgrest.rpc("ring_position", buildJsonObject { put("p_person", personId) }).data.trim().toIntOrNull()
+
+    /** Pins the ring by position (sets the ring from its zone). Pastors only; reason required; audited. */
+    suspend fun setPosition(personId: String, position: Int, reason: String) {
+        sb.postgrest.rpc("set_ring_position", buildJsonObject { put("p_person", personId); put("p_position", position); put("p_reason", reason) })
+    }
+
     suspend fun vibeQueue(): List<Pair<String, String>> =
         sb.postgrest.rpc("vibe_queue").decodeList<JsonObject>().map { (it.s("person_id") ?: "") to (it.s("name") ?: "") }
 
