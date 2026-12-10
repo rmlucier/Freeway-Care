@@ -55,10 +55,12 @@ fun FreewayCareRoot(onUnlock: () -> Unit) {
     val app = LocalContext.current.app
     val status by app.supabase.auth.sessionStatus.collectAsState()
     val locked by AppLock.locked.collectAsState()
+    val setPw by LaunchRequest.setPassword.collectAsState()
     MaterialTheme {
         when (status) {
             is SessionStatus.Initializing -> Centered { CircularProgressIndicator() }
-            is SessionStatus.Authenticated -> if (locked) LockScreen(onUnlock) else HomeScreen()
+            is SessionStatus.Authenticated -> if (setPw) SetNewPassword { LaunchRequest.setPassword.value = false }
+                else if (locked) LockScreen(onUnlock) else HomeScreen()
             else -> LoginScreen()
         }
     }
@@ -100,52 +102,54 @@ fun LoginScreen() {
     }
 }
 
-/** Reset by emailed code (the recovery email template shows {{ .Token }}; set by deploy.yml), then a new password. */
+/** Emails a reset link. Opened on this phone, it comes back into the app (MainActivity), which asks for a new password. */
 @Composable
 fun ForgotPassword(startEmail: String, onDone: () -> Unit) {
     val app = LocalContext.current.app
     val scope = rememberCoroutineScope()
     var email by rememberSaveable { mutableStateOf(startEmail) }
-    var sent by rememberSaveable { mutableStateOf(false) }
-    var code by remember { mutableStateOf("") }
-    var pw by remember { mutableStateOf("") }   // never saveable
     var msg by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     Centered {
         Text("Reset password", style = MaterialTheme.typography.headlineMedium)
-        OutlinedTextField(email, { email = it.trim() }, label = { Text("Email") }, singleLine = true, enabled = !sent,
+        OutlinedTextField(email, { email = it.trim() }, label = { Text("Email") }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth().padding(top = 24.dp))
-        if (!sent) {
-            Button(enabled = !busy && email.contains("@"), modifier = Modifier.padding(top = 16.dp), onClick = {
-                busy = true; msg = null
-                scope.launch {
-                    try { app.supabase.auth.resetPasswordForEmail(email); sent = true; msg = "Check your email for a code." }
-                    catch (e: Exception) { msg = "Couldn't send the code. Wait a minute and try again." }
-                    finally { busy = false }
-                }
-            }) { Text("Email me a code") }
-        } else {
-            OutlinedTextField(code, { code = it.filter(Char::isDigit) }, label = { Text("Code from the email") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-            OutlinedTextField(pw, { pw = it }, label = { Text("New password (8+ characters)") }, singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-            Button(enabled = !busy && code.length >= 6 && pw.length >= 8, modifier = Modifier.padding(top = 16.dp), onClick = {
-                busy = true; msg = null
-                scope.launch {
-                    try {
-                        app.supabase.auth.verifyEmailOtp(type = io.github.jan.supabase.auth.OtpType.Email.RECOVERY, email = email, token = code)
-                        app.supabase.auth.updateUser { password = pw }
-                        pw = ""; code = ""
-                        AppLock.unlockAfterSignIn()
-                        SyncScheduler.syncNow(app)
-                    } catch (e: Exception) { msg = "That code didn't work. Check it, or go back and send a new one." }
-                    finally { busy = false }
-                }
-            }) { Text("Set password and sign in") }
-        }
+        Button(enabled = !busy && email.contains("@"), modifier = Modifier.padding(top = 16.dp), onClick = {
+            busy = true; msg = null
+            scope.launch {
+                try { app.supabase.auth.resetPasswordForEmail(email, redirectUrl = "church.freeway.care://reset")
+                      msg = "Check your email on this phone and tap the reset link. It opens Freeway Care." }
+                catch (e: Exception) { msg = "Couldn't send the email. Wait a minute and try again." }
+                finally { busy = false }
+            }
+        }) { Text("Email me a reset link") }
         msg?.let { Text(it, modifier = Modifier.padding(top = 8.dp)) }
         androidx.compose.material3.TextButton(onClick = onDone) { Text("Back to sign in") }
+    }
+}
+
+/** After the reset link signs the person in: choose a new password before anything else. */
+@Composable
+fun SetNewPassword(onDone: () -> Unit) {
+    val app = LocalContext.current.app
+    val scope = rememberCoroutineScope()
+    var pw by remember { mutableStateOf("") }   // never saveable
+    var msg by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    Centered {
+        Text("New password", style = MaterialTheme.typography.headlineMedium)
+        OutlinedTextField(pw, { pw = it }, label = { Text("New password (8+ characters)") }, singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth().padding(top = 24.dp))
+        Button(enabled = !busy && pw.length >= 8, modifier = Modifier.padding(top = 16.dp), onClick = {
+            busy = true; msg = null
+            scope.launch {
+                try { app.supabase.auth.updateUser { password = pw }; pw = ""; AppLock.unlockAfterSignIn(); onDone() }
+                catch (e: Exception) { msg = "Couldn't save it. Try a longer password." }
+                finally { busy = false }
+            }
+        }) { Text("Save password") }
+        msg?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp)) }
     }
 }
 
@@ -164,6 +168,7 @@ private val TOP_ROUTES = listOf("today", "people", "prayer", "promises", "sunday
 object LaunchRequest {
     val openNote = kotlinx.coroutines.flow.MutableStateFlow(false)
     val share = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val setPassword = kotlinx.coroutines.flow.MutableStateFlow(false)
     val route = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 }
 

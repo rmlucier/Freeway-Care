@@ -17,7 +17,7 @@ class FreewayCareApp : Application() {
         super.onCreate()
         supabase = createSupabaseClient(BuildConfig.SUPABASE_URL.ifBlank { "https://example.invalid" },
                                         BuildConfig.SUPABASE_ANON_KEY.ifBlank { "missing" }) {
-            install(Auth)
+            install(Auth) { scheme = "church.freeway.care"; host = "reset" }   // password-reset email link opens the app
             install(Postgrest)
         }
         SyncScheduler.schedulePeriodic(this)
