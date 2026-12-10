@@ -662,3 +662,30 @@ Deno.test("Muse key works from an API Key field; a new key revokes the old one",
   assertEquals(await list({ authorization: `Bearer ${k2}` }), 200);
   await sql`delete from mcp_tokens where kind = 'muse'`;
 });
+
+Deno.test("People clean-up: bulk archive inactive, sort the rest, archived leave the pool", async () => {
+  const [old] = await sql`insert into people (church_id, pco_id, first_name, last_name, status, first_visit_on)
+    values ('00000000-0000-0000-0000-00000000c001', 'OLD1', 'Olden', 'Days', 'guest', '2015-03-01') returning id`;
+  const [dup] = await sql`insert into people (church_id, pco_id, first_name, last_name, status, first_visit_on)
+    values ('00000000-0000-0000-0000-00000000c001', 'DUP1', 'Pete', 'Practice', 'guest', current_date - 30) returning id`;
+  try {
+    const pre = await call("roy", "archive_inactive", { years: 3 });
+    assert(!pre.isError && pre.data.archived === false && pre.data.count >= 1, pre.text);
+    assert((await sql`select archived_at from people where id = ${old.id}`)[0].archived_at === null, "preview doesn't archive");
+    assert((await call("elissa", "archive_inactive", { years: 3, confirmed: true })).isError, "admin only");
+    const go = await call("roy", "archive_inactive", { years: 3, confirmed: true });
+    assert(go.data.archived && go.data.count === pre.data.count, go.text);
+    assertEquals((await sql`select in_care_pool(p) as v, archived_at is not null as a from people p where id = ${old.id}`)[0], { v: false, a: true });
+    assert((await sql`select archived_at from people where id = ${dup.id}`)[0].archived_at === null, "recent visitor kept");
+
+    const q = await call("roy", "cleanup_queue", { limit: 50 });
+    const d = q.data.next.find((x: { id: string }) => x.id === dup.id);
+    assert(d && d.reasons.includes("possible duplicate (same name)"), JSON.stringify(q.data.next.slice(0, 3)));
+    assert(!(await call("roy", "sort_people", { decisions: [{ person: dup.id, choice: "archive" }, { person: old.id, choice: "undo" }] })).isError);
+    assert((await sql`select archived_at from people where id = ${dup.id}`)[0].archived_at !== null);
+    assert((await sql`select archived_at from people where id = ${old.id}`)[0].archived_at === null, "undo restores");
+  } finally {
+    await sql`delete from people where pco_id in ('OLD1','DUP1')`;
+    await sql`update people set archived_at = null, triage = null, triaged_at = null, triaged_by = null`;
+  }
+});

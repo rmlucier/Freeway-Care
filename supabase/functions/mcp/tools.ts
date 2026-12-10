@@ -612,6 +612,33 @@ const attendanceTools: Tool[] = [
     },
   },
   {
+    name: "cleanup_queue",
+    description: "Admin: people-database clean-up. Progress (archived / kept / left to sort) plus the next people to sort, likely regulars first, each with why (group, serving, last check-in, family active, possible duplicate). Show them to the pastor and ask Keep / Fringe / Archive.",
+    inputSchema: obj({ limit: { type: "integer" } }), annotations: { readOnlyHint: true },
+    run: async (tx, a) => ({ progress: (await tx`select cleanup_progress() as p`)[0].p,
+      next: await tx`select * from triage_queue(${Number(a.limit ?? 20)})` }),
+  },
+  {
+    name: "sort_people",
+    description: "Admin: apply the pastor's Keep / Fringe / Archive (or undo) decisions. keep = in the care pool; fringe = in the pool, comes rarely; archive = out of lists and the pool, not deleted, reversible with undo. Only after the pastor says which.",
+    inputSchema: obj({ decisions: { type: "array", items: { type: "object", properties: { person: P, choice: { type: "string", enum: ["keep", "fringe", "archive", "undo"] } }, required: ["person", "choice"] } } }, ["decisions"]),
+    run: async (tx, a) => {
+      const done: string[] = [];
+      for (const d of (a.decisions as { person: string; choice: string }[]) ?? []) {
+        const p = await person(tx, d.person);
+        await tx`select triage_person(${p.id}::uuid, ${d.choice})`;
+        done.push(`${p.name}: ${d.choice}`);
+      }
+      return { done };
+    },
+  },
+  {
+    name: "archive_inactive",
+    description: "Admin: archive everyone not yet sorted with no sign of life for N years (no check-in, contact, group, serving, recent first visit, or active family). Call with confirmed=false first to show the count and a sample; confirmed=true only after the pastor says yes. Nothing is deleted.",
+    inputSchema: obj({ years: { type: "integer" }, confirmed: { type: "boolean" } }),
+    run: async (tx, a) => (await tx`select archive_inactive(${Number(a.years ?? 3)}, ${bool(a, "confirmed")}) as r`)[0].r,
+  },
+  {
     name: "care_pool_summary",
     description: "How many people are in the database vs. the care pool, and why they're in it (kids' check-ins, how-often-they-come set by staff, groups/serve teams, confirmed by a pastor, new guest, recent contact).",
     inputSchema: obj({}),
