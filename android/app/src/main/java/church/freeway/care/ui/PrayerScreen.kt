@@ -39,18 +39,11 @@ import java.time.LocalDate
 
 /**
  * Prayer (§9 screen 5): open requests by check-back date, and an Answered tab.
- * Sensitive: biometric every time the screen opens; every read is audited server-side.
+ * Sensitive: behind the app lock (and its own prompt in strict mode, §6); every read is audited server-side.
  */
 @Composable
-fun PrayerScreen(onOpenPerson: (String) -> Unit) {
-    val ctx = LocalContext.current
-    var unlocked by remember { mutableStateOf(false) }
-    if (!unlocked) return Centered {
-        Text("Prayer requests are private to you unless you share them.")
-        Button(onClick = { ctx.withBiometric("Open prayer") { unlocked = true } }, modifier = Modifier.padding(top = 12.dp)) { Text("Unlock") }
-    }
-    PrayerList(onOpenPerson)
-}
+fun PrayerScreen(onOpenPerson: (String) -> Unit) =
+    SensitiveGate("Prayer requests are private to you unless you share them.", "Open prayer") { PrayerList(onOpenPerson) }
 
 @Composable
 private fun PrayerList(onOpenPerson: (String) -> Unit) {

@@ -22,7 +22,29 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -56,7 +78,7 @@ fun FreewayCareRoot(onUnlock: () -> Unit) {
     val status by app.supabase.auth.sessionStatus.collectAsState()
     val locked by AppLock.locked.collectAsState()
     val setPw by LaunchRequest.setPassword.collectAsState()
-    MaterialTheme {
+    FreewayTheme {
         when (status) {
             is SessionStatus.Initializing -> Centered { CircularProgressIndicator() }
             is SessionStatus.Authenticated -> if (setPw) SetNewPassword { LaunchRequest.setPassword.value = false }
@@ -156,9 +178,15 @@ fun SetNewPassword(onDone: () -> Unit) {
 @Composable
 fun LockScreen(onUnlock: () -> Unit) {
     LaunchedEffect(Unit) { onUnlock() }
-    Centered {
-        Text("Locked", style = MaterialTheme.typography.headlineMedium)
-        Button(onClick = onUnlock, modifier = Modifier.padding(top = 16.dp)) { Text("Unlock") }
+    androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.background) {
+        Centered {
+            androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Lock, contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(bottom = Space.l).size(40.dp))
+            Text("Freeway Care", style = MaterialTheme.typography.headlineMedium)
+            Text("Locked to keep care notes private", style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = Space.xs))
+            Button(onClick = onUnlock, modifier = Modifier.padding(top = Space.xl)) { Text("Unlock") }
+        }
     }
 }
 
@@ -172,7 +200,23 @@ object LaunchRequest {
     val route = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+private fun isTab(a: androidx.navigation.NavBackStackEntry, b: androidx.navigation.NavBackStackEntry) =
+    a.destination.route in TOP_ROUTES && b.destination.route in TOP_ROUTES
+
+private fun tabIcon(route: String): androidx.compose.ui.graphics.vector.ImageVector = with(androidx.compose.material.icons.Icons.Filled) {
+    when (route) {
+        "today", "ftoday" -> Home
+        "people", "lpeople" -> Person
+        "prayer" -> Favorite
+        "promises" -> CheckCircle
+        "levels" -> AccountCircle
+        "rings" -> Star
+        "families" -> Face
+        else -> Info
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
 fun HomeScreen() {
     val app = LocalContext.current.app
@@ -217,12 +261,14 @@ fun HomeScreen() {
                 route == "people" -> "People"; route == "prayer" -> "Prayer"
                 route == "promises" -> "Promises"; route.startsWith("batch") -> "Batches"; route == "summary" -> "This week"
                 route == "setup" -> "Setup"; route == "levels" -> "Care levels"; route == "rings" -> "Rings"; route == "vibe" -> "Vibe check"; route == "network" -> "Network"; route == "events" -> "Events"; route == "caretasks" -> "Care tasks"; route.startsWith("event/") -> "Who to invite"; route == "checkin" -> "Sunday check-in"; route == "share" -> "Who was that with?"; route == "families" -> "Families"; route.startsWith("family/") -> "Family"; route == "cue" -> "Parent cue"; route == "datarequests" -> "Data requests"; route == "audit" -> "Audit log"; route == "lpeople" -> "My people"; route.startsWith("lperson/") -> "Person"; else -> "Today" }) },
-                navigationIcon = { if (nav.previousBackStackEntry != null && route !in TOP_ROUTES) TextButton(onClick = { nav.popBackStack() }) { Text("Back") } },
+                navigationIcon = { if (nav.previousBackStackEntry != null && route !in TOP_ROUTES) androidx.compose.material3.IconButton(onClick = { nav.popBackStack() }) {
+                    androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
                 actions = {
                     if ((role == "admin" || family) && !route.startsWith("batch")) TextButton(onClick = { nav.navigate("batches") }) { Text("Batches") }
                     if (staff && route != "summary") TextButton(onClick = { nav.navigate("summary") }) { Text("This week") }
                     if (!staff && !family && !leader && route != "rings") TextButton(onClick = { nav.navigate("rings") }) { Text("Rings") }
-                    if (!route.startsWith("setup")) TextButton(onClick = { nav.navigate("setup") }) { Text("Setup") }
+                    if (!route.startsWith("setup")) androidx.compose.material3.IconButton(onClick = { nav.navigate("setup") }) {
+                        androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Settings, contentDescription = "Setup") }
                 })
             church.freeway.care.update.UpdateBar()
         } },
@@ -231,7 +277,8 @@ fun HomeScreen() {
                 val tabs = if (leader) listOf("lpeople" to "My people") else if (family) listOf("ftoday" to "Today", "families" to "Families") else if (staff) listOf("levels" to "Care levels", "rings" to "Rings")
                     else listOf("today" to "Today", "people" to "People", "prayer" to "Prayer", "promises" to "Promises")
                 tabs.forEach { (r, label) ->
-                    NavigationBarItem(selected = route == r, icon = {}, label = { Text(label) }, onClick = {
+                    NavigationBarItem(selected = route == r, icon = { androidx.compose.material3.Icon(tabIcon(r), contentDescription = null) },
+                        label = { Text(label) }, onClick = {
                         nav.navigate(r) { popUpTo(nav.graph.startDestinationId) { saveState = true }; launchSingleTop = true; restoreState = true }
                     })
                 }
@@ -239,14 +286,24 @@ fun HomeScreen() {
         },
         floatingActionButton = {
             if (!staff && !family && !leader && !route.startsWith("note")) androidx.compose.material3.ExtendedFloatingActionButton(
-                onClick = { nav.navigate("note?source=app") }) { Text("+ Note") }
+                onClick = { nav.navigate("note?source=app") },
+                icon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Edit, contentDescription = null) },
+                text = { Text("Note") })
         },
     ) { pad ->
+        val reduce = LocalReduceMotion.current
         if (role == null) Centered { CircularProgressIndicator() } else
-        androidx.navigation.compose.NavHost(nav, startDestination = if (leader) "lpeople" else if (family) "ftoday" else if (staff) "levels" else "today", modifier = Modifier.padding(pad)) {
-            composable("today") { TodayScreen(onOpenPerson = { nav.navigate("person/$it") }, onNote = { nav.navigate("note?source=app&person=$it") },
+        androidx.compose.animation.SharedTransitionLayout(Modifier.fillMaxSize()) { CompositionLocalProvider(LocalSharedScope provides this) {
+        androidx.navigation.compose.NavHost(nav, startDestination = if (leader) "lpeople" else if (family) "ftoday" else if (staff) "levels" else "today", modifier = Modifier.padding(pad),
+            // Quick fade-through with a small lift; tabs just cross-fade. Nothing when the phone's animations are off.
+            enterTransition = { if (reduce) EnterTransition.None else if (isTab(initialState, targetState)) fadeIn(tween(Motion.SHORT))
+                else fadeIn(tween(Motion.MEDIUM, delayMillis = 40)) + slideInVertically(tween(Motion.MEDIUM)) { it / 24 } },
+            exitTransition = { if (reduce) ExitTransition.None else fadeOut(tween(Motion.SHORT)) },
+            popEnterTransition = { if (reduce) EnterTransition.None else fadeIn(tween(Motion.MEDIUM)) },
+            popExitTransition = { if (reduce) ExitTransition.None else fadeOut(tween(Motion.SHORT)) + slideOutVertically(tween(Motion.MEDIUM)) { it / 24 } }) {
+            composable("today") { ProvideNavScope(this) { TodayScreen(onOpenPerson = { nav.navigate("person/$it") }, onNote = { nav.navigate("note?source=app&person=$it") },
                 onSummary = { nav.navigate("summary") }, onEvents = { nav.navigate("events") },
-                onCareTasks = { nav.navigate("caretasks") }) }
+                onCareTasks = { nav.navigate("caretasks") }) } }
             composable("caretasks") { CareTasksScreen() }
             composable("datarequests") { DataRequestsScreen() }
             composable("audit") { AuditLogScreen() }
@@ -264,7 +321,7 @@ fun HomeScreen() {
             composable("network") { NetworkScreen(onOpenPerson = if (staff) null else { id -> nav.navigate("person/$id") }) }
             composable("vibe") { VibeScreen(onDone = { nav.popBackStack() }) }
             composable("levels") { CareLevelsScreen(onOpenPerson = if (staff) null else { id -> nav.navigate("person/$id") }) }
-            composable("people") { PeopleScreen(onOpenPerson = { nav.navigate("person/$it") }) }
+            composable("people") { ProvideNavScope(this) { PeopleScreen(onOpenPerson = { nav.navigate("person/$it") }) } }
             composable("prayer") { PrayerScreen(onOpenPerson = { nav.navigate("person/$it") }) }
             composable("setup") { SetupScreen(isStaff = staff || family || leader, isFamily = family, isAdmin = role == "admin",
                 onAdmin = if (role == "admin") { r -> nav.navigate(r) } else null,
@@ -280,12 +337,13 @@ fun HomeScreen() {
             composable("batches") { BatchesScreen(onOpen = { nav.navigate("batch/$it") }) }
             composable("batch/{id}") { e -> BatchScreen(e.arguments?.getString("id") ?: "") }
             composable("promises") { PromisesScreen(onOpenPerson = { nav.navigate("person/$it") }) }
-            composable("person/{id}") { e -> PersonScreen(e.arguments?.getString("id") ?: "", onNote = { nav.navigate("note?source=app&person=$it") },
-                onOpenPerson = { nav.navigate("person/$it") }) }
+            composable("person/{id}") { e -> ProvideNavScope(this) { PersonScreen(e.arguments?.getString("id") ?: "", onNote = { nav.navigate("note?source=app&person=$it") },
+                onOpenPerson = { nav.navigate("person/$it") }) } }
             composable("note?source={source}&person={person}",
                 arguments = listOf(navArgument("source") { defaultValue = "app" }, navArgument("person") { nullable = true; defaultValue = null })) { e ->
                 QuickNoteScreen(e.arguments?.getString("person"), e.arguments?.getString("source") ?: "app", onDone = { nav.popBackStack() })
             }
         }
+        } }
     }
 }

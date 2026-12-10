@@ -14,6 +14,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -43,6 +48,23 @@ fun Context.withBiometric(title: String, onOk: () -> Unit) {
         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onOk()
     }).authenticate(BiometricPrompt.PromptInfo.Builder().setTitle(title)
         .setAllowedAuthenticators(BIOMETRIC_WEAK or DEVICE_CREDENTIAL).build())
+}
+
+/**
+ * Prayer and the Care tab. The app lock already asked for fingerprint/face, so they open straight away.
+ * In strict mode (lock "Immediately") they ask again every time, as before (§6).
+ */
+@Composable
+fun SensitiveGate(blurb: String, promptTitle: String, content: @Composable () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val strict = church.freeway.care.auth.AppLock.timeoutMin.collectAsState().value <= 0
+    var unlocked by remember { mutableStateOf(false) }
+    if (!strict || unlocked) return content()
+    Centered {
+        Text(blurb)
+        androidx.compose.material3.Button(onClick = { ctx.withBiometric(promptTitle) { unlocked = true } },
+            modifier = Modifier.padding(top = 12.dp)) { Text("Unlock") }
+    }
 }
 
 /** Open Google Messages (or the default SMS app) to this person with the opener prefilled. The pastor sends it. */

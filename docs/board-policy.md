@@ -25,7 +25,7 @@
 
 **When a pastor leaves.** Their private notes and prayer requests are deleted unless, before leaving, they choose to share them with their successor.
 
-**Security.** Data is encrypted in storage and in transit. Phones lock with fingerprint or face. Nightly encrypted backups are kept on the church's Mac, and restores are tested monthly. Only Roy has database admin access, with two-factor sign-in. A lost phone follows the lost-phone card.
+**Security.** Data is encrypted in storage and in transit. Phones lock with fingerprint or face, and the app asks again after 15 minutes away (a pastor can set it to every time). Nightly encrypted backups are kept on the church's Mac, and restores are tested monthly. Only Roy has database admin access, with two-factor sign-in. A lost phone follows the lost-phone card.
 
 **Breach response.** If personal data may have been seen by someone who shouldn't have it, Roy tells the board chair within **72 hours**. Within **7 days**, the board decides who must be told and how. We follow Michigan's breach notification law where it applies.
 

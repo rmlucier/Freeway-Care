@@ -15,6 +15,7 @@ class FreewayCareApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        church.freeway.care.auth.AppLock.init(this)
         supabase = createSupabaseClient(BuildConfig.SUPABASE_URL.ifBlank { "https://example.invalid" },
                                         BuildConfig.SUPABASE_ANON_KEY.ifBlank { "missing" }) {
             install(Auth) { scheme = "church.freeway.care"; host = "reset" }   // password-reset email link opens the app
