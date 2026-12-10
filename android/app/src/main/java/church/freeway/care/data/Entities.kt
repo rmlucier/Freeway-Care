@@ -15,6 +15,8 @@ data class PersonEntity(
     val assignedPastor: String?,
     val doNotText: Boolean,
     val updatedAt: String,
+    val photoUrl: String? = null,                                  // PCO profile photo
+    @androidx.room.ColumnInfo(defaultValue = "0") val archived: Boolean = false,   // cleaned up: hidden from lists
 ) {
     val displayName: String get() = listOfNotNull(nickname ?: firstName, lastName).joinToString(" ")
 }

@@ -52,8 +52,11 @@ fun PersonScreen(id: String, onNote: (String) -> Unit, onOpenPerson: (String) ->
     val phone = p.s("phone_e164")
     Column {
         Column(Modifier.padding(16.dp)) {
-            Text(listOfNotNull(p.s("nickname") ?: p.s("first_name"), p.s("last_name")).joinToString(" "),
-                style = MaterialTheme.typography.headlineSmall)
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val nm = listOfNotNull(p.s("nickname") ?: p.s("first_name"), p.s("last_name")).joinToString(" ")
+                Avatar(p.s("photo_url"), nm, 56)
+                Text(nm, style = MaterialTheme.typography.headlineSmall)
+            }
             listOfNotNull(p.s("path_stage"), p.s("next_step")).takeIf { it.isNotEmpty() }?.let {
                 Text(it.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
             }

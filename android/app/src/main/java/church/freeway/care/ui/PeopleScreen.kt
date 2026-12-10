@@ -66,7 +66,8 @@ fun PeopleScreen(onOpenPerson: (String) -> Unit) {
         else LazyColumn {
             items(shown, key = { it.id }) { p ->
                 ListItem(headlineContent = { Text(p.displayName) }, supportingContent = { Text(p.status) },
-                    leadingContent = { bands[p.id]?.let { BandDot(it) } },
+                    leadingContent = { Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        bands[p.id]?.let { BandDot(it) }; Avatar(p.photoUrl, p.displayName, 40) } },
                     modifier = Modifier.clickable { onOpenPerson(p.id) })
                 HorizontalDivider()
             }

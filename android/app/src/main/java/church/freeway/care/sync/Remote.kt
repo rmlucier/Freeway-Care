@@ -17,11 +17,14 @@ data class PersonRow(
     @SerialName("assigned_pastor") val assignedPastor: String? = null,
     @SerialName("do_not_text") val doNotText: Boolean = false,
     @SerialName("updated_at") val updatedAt: String,
+    @SerialName("photo_url") val photoUrl: String? = null,
+    @SerialName("archived_at") val archivedAt: String? = null,
 ) {
-    fun toEntity() = PersonEntity(id, firstName, lastName, nickname, phoneE164, status, assignedPastor, doNotText, updatedAt)
+    fun toEntity() = PersonEntity(id, firstName, lastName, nickname, phoneE164, status, assignedPastor, doNotText, updatedAt,
+        photoUrl, archivedAt != null)
 
     companion object {
-        const val COLUMNS = "id,first_name,last_name,nickname,phone_e164,status,assigned_pastor,do_not_text,updated_at"
+        const val COLUMNS = "id,first_name,last_name,nickname,phone_e164,status,assigned_pastor,do_not_text,updated_at,photo_url,archived_at"
     }
 }
 

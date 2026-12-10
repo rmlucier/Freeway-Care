@@ -80,5 +80,6 @@ dependencies {
     implementation(libs.supabase.postgrest)
     implementation(libs.ktor.okhttp)
     implementation(libs.serialization.json)
+    implementation(libs.coil.compose)
     testImplementation(libs.junit)
 }
