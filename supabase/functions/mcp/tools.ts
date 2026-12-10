@@ -17,7 +17,12 @@ export interface Tool {
   annotations?: Record<string, unknown>;
   run?: (tx: TransactionSql, args: Args, caller: Caller) => Promise<unknown>;
   runSystem?: (sql: Sql, args: Args, caller: Caller, deps: Deps) => Promise<unknown>;
+  /** Who may list and call it. Default: admin + pastor. Kids/youth pastors get only the family tools. */
+  roles?: string[];
 }
+export const PASTOR_ROLES = ["admin", "pastor"];
+export const FAMILY_ROLES = ["children_pastor", "youth_pastor"];
+export const canUse = (t: Tool, role: string) => (t.roles ?? PASTOR_ROLES).includes(role);
 
 // ── helpers ────────────────────────────────────────────────────────────────
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -1601,4 +1606,217 @@ const prayerTeamTools: Tool[] = [
   },
 ];
 
-export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools, ...careTools, ...ringTools, ...networkTools, ...eventTools, ...circleTools, ...prayerTeamTools];
+
+// ── Family ministry (§10d.6): kids/youth pastors, scoped to their families. No direct texts to children. ──
+type Fam = { household_id: string; family: string; parents: { id: string; name: string; phone: string | null; do_not_text: boolean; band_label: string | null }[];
+             kids: { id: string; name: string; age: number }[]; band: string | null };
+async function families(tx: TransactionSql): Promise<Fam[]> {
+  return await tx`select household_id, family, parents, kids, band from my_families()` as unknown as Fam[];
+}
+/** A family by household id, family name, or any parent's or kid's name. */
+async function family(tx: TransactionSql, ref: string | null): Promise<Fam> {
+  if (!ref) throw new ToolError(`Missing "family".`);
+  const fs = await families(tx);
+  const r = ref.toLowerCase();
+  const hit = fs.filter((f) => f.household_id === ref || f.family.toLowerCase().includes(r)
+    || [...f.parents, ...f.kids].some((x) => x.name.toLowerCase() === r || x.name.toLowerCase().split(" ")[0] === r));
+  if (hit.length === 1) return hit[0];
+  if (!hit.length) throw new ToolError(`No family "${ref}" among yours.`);
+  throw new ToolError(`"${ref}" matches ${hit.length} families: ${hit.map((f) => f.family).join(", ")}. Which one?`);
+}
+async function child(tx: TransactionSql, ref: string | null): Promise<{ id: string; name: string; family: string }> {
+  if (!ref) throw new ToolError(`Missing "child".`);
+  const r = ref.toLowerCase();
+  const all = (await families(tx)).flatMap((f) => f.kids.map((k) => ({ ...k, family: f.family })));
+  const hit = all.filter((k) => k.id === ref || k.name.toLowerCase() === r || `${k.name} ${k.family}`.toLowerCase().startsWith(r)
+    || k.name.toLowerCase() === r.split(" ")[0] && k.family.toLowerCase().includes(r.split(" ").slice(1).join(" ")));
+  if (hit.length === 1) return hit[0];
+  if (!hit.length) throw new ToolError(`No child "${ref}" in your families.`);
+  throw new ToolError(`"${ref}" matches ${hit.map((k) => `${k.name} (${k.family})`).join(", ")}. Which one?`);
+}
+async function cueBatch(tx: TransactionSql) {
+  const [c] = await tx`select c.id, c.week_of, c.question, b.id as batch_id, b.status from parent_cues c join batches b on b.id = c.batch_id
+                        where c.pastor_id = auth.uid() order by c.week_of desc limit 1`;
+  if (!c) throw new ToolError("No parent cue yet. Call create_parent_cue first.");
+  return c;
+}
+
+const familyTools: Tool[] = [
+  {
+    name: "today_families",
+    description: "Today's family picks (up to 3, sized to your rhythm): parents, kids, a one-line reason and a suggested opener aimed at helping the parent lead. gentle=true means the family's pastor is caring for them right now: keep it personal, no ministry ask.",
+    inputSchema: obj({}), annotations: { readOnlyHint: true }, roles: FAMILY_ROLES,
+    run: async (tx) => tx`select family, parents, kids, reason, opener, gentle, aware_pastor from today_families()`,
+  },
+  {
+    name: "list_families",
+    description: "All your families (households with kids in your age range): parents with their Care Level label only, kids with ages, last contact, rhythm, whether due.",
+    inputSchema: obj({}), annotations: { readOnlyHint: true }, roles: FAMILY_ROLES,
+    run: async (tx) => tx`select family, parents, kids, band_label, aware_pastor, last_contact, rhythm_days, due from my_families() order by due desc, family`,
+  },
+  {
+    name: "get_family",
+    description: "One family: parents (Care Level label only; never reasons), kids with milestones and your notes, handoffs, and a banner if their pastor is caring for them now.",
+    inputSchema: obj({ family: { type: "string", description: "Family name, a parent's or kid's name, or id" } }, ["family"]),
+    annotations: { readOnlyHint: true }, roles: FAMILY_ROLES,
+    run: async (tx, a) => (await tx`select get_family(${(await family(tx, str(a, "family"))).household_id}) as f`)[0].f,
+  },
+  {
+    name: "log_family_contact",
+    description: "Log that you connected with a family (text, call, in person). Goes to the parent you name, or the first parent.",
+    inputSchema: obj({ family: { type: "string" }, parent: { type: "string", description: "Which parent (optional)" },
+                       channel: { type: "string", enum: ["sms", "call", "in_person", "email", "card"] } }, ["family"]),
+    roles: FAMILY_ROLES,
+    run: async (tx, a) => {
+      const f = await family(tx, str(a, "family"));
+      const pr = str(a, "parent", false)?.toLowerCase();
+      const p = pr ? f.parents.find((x) => x.name.toLowerCase().startsWith(pr)) : f.parents[0];
+      if (!p) throw new ToolError(`No parent "${a.parent}" in ${f.family}.`);
+      await tx`select log_family_contact(${p.id}, ${oneOf(a, "channel", ["sms", "call", "in_person", "email", "card"], false) ?? "sms"})`;
+      return { logged: p.name, family: f.family };
+    },
+  },
+  {
+    name: "add_child_note",
+    description: "A private note on a child (only you can read it unless share_with_pastors). kind 'working_on' = what they're working on (memory verse, a habit, a question they asked).",
+    inputSchema: obj({ child: { type: "string" }, body: { type: "string" }, kind: { type: "string", enum: ["note", "working_on"] },
+                       share_with_pastors: { type: "boolean", description: "Share with Pastor Roy and Elissa" } }, ["child", "body"]),
+    roles: FAMILY_ROLES,
+    run: async (tx, a) => {
+      const k = await child(tx, str(a, "child"));
+      const shared = bool(a, "share_with_pastors")
+        ? (await tx`select coalesce(array_agg(id), '{}') as ids from pastors where church_id = my_church_id() and role in ('admin','pastor') and active`)[0].ids : [];
+      await tx`insert into child_notes (person_id, kind, body, shared_with)
+               values (${k.id}, ${oneOf(a, "kind", ["note", "working_on"], false) ?? "note"}, ${str(a, "body")}, ${shared}::uuid[])`;
+      return { child: k.name, shared: shared.length > 0 };
+    },
+  },
+  {
+    name: "add_child_milestone",
+    description: "Record a child's milestone: first_visit, salvation, baptism, first_serve, moved_up (a class), to_youth, other. Salvation/baptism/first serve also set the date on their profile.",
+    inputSchema: obj({ child: { type: "string" }, kind: { type: "string", enum: ["first_visit", "salvation", "baptism", "first_serve", "moved_up", "to_youth", "other"] },
+                       on: { type: "string", description: "YYYY-MM-DD, default today" }, note: { type: "string" } }, ["child", "kind"]),
+    roles: FAMILY_ROLES,
+    run: async (tx, a) => {
+      const k = await child(tx, str(a, "child"));
+      const kind = oneOf(a, "kind", ["first_visit", "salvation", "baptism", "first_serve", "moved_up", "to_youth", "other"]);
+      await tx`select add_child_milestone(${k.id}, ${kind}, ${date(a, "on") ?? null}::date, ${str(a, "note", false)})`;
+      return { child: k.name, milestone: kind };
+    },
+  },
+  {
+    name: "set_family_rhythm",
+    description: "How often to connect: for one family (days), or your default for all families (7, 14 or 30) when no family is given.",
+    inputSchema: obj({ family: { type: "string" }, days: { type: "integer" } }, ["days"]),
+    roles: FAMILY_ROLES,
+    run: async (tx, a) => {
+      const d = Number(a.days);
+      if (!a.family) {
+        if (![7, 14, 30].includes(d)) throw new ToolError("Default rhythm is 7, 14 or 30 days.");
+        await tx`select set_family_settings(${d})`;
+        return { default_rhythm_days: d };
+      }
+      const f = await family(tx, str(a, "family"));
+      await tx`select set_family_rhythm(${f.household_id}, ${d})`;
+      return { family: f.family, rhythm_days: d };
+    },
+  },
+  {
+    name: "create_parent_cue",
+    description: "Weekly parent cue. Save what kids learned Sunday (story, big idea, one question); opens this week's batch and returns each family to write for (one parent per family, kids' names). Then write a short, varied text per family in the pastor's voice with one dinner-table question and the child's name, and call add_parent_cue_drafts. Families in a hard season are left out on purpose.",
+    inputSchema: obj({ week_of: { type: "string", description: "YYYY-MM-DD (any day that week); default this week" },
+                       story: { type: "string" }, big_idea: { type: "string" }, question: { type: "string" } }, ["story", "big_idea", "question"]),
+    roles: FAMILY_ROLES,
+    run: async (tx, a) => {
+      const rows = await tx`select batch_id, family, parent_name, kids from create_parent_cue(${date(a, "week_of") ?? null}::date,
+                             ${str(a, "story")}, ${str(a, "big_idea")}, ${str(a, "question")})`;
+      return { write_for: rows.map((r) => ({ family: r.family, parent: r.parent_name, kids: r.kids })),
+               next: "Write one text per family, then add_parent_cue_drafts. The pastor reviews and sends in the app." };
+    },
+  },
+  {
+    name: "add_parent_cue_drafts",
+    description: "Add this week's parent-cue drafts: one per family, to the parent create_parent_cue named. Checked against the pastor's voice, banned phrases, and variation (no two drafts start the same). If anything fails, nothing is saved. Never text a child.",
+    inputSchema: obj({ drafts: { type: "array", items: obj({ family: { type: "string" }, body: { type: "string" } }, ["family", "body"]) } }, ["drafts"]),
+    roles: FAMILY_ROLES,
+    run: async (tx, a) => {
+      const c = await cueBatch(tx);
+      if (!["draft", "review"].includes(c.status)) throw new ToolError(`This week's cue batch is ${c.status}.`);
+      const who = new Map((await tx`select household_id, parent_id, parent_name from create_parent_cue(${c.week_of}::date,
+                    (select story from parent_cues where id = ${c.id}), (select big_idea from parent_cues where id = ${c.id}), ${c.question})`)
+                    .map((r) => [r.household_id as string, r]));
+      const list = (a.drafts as Args[] | undefined) ?? [];
+      if (!list.length) throw new ToolError("No drafts given.");
+      const problems: string[] = []; const rows: { person_id: string; body: string; family: string }[] = [];
+      for (const d of list) {
+        const f = await family(tx, str(d, "family"));
+        const p = who.get(f.household_id);
+        if (!p) { problems.push(`${f.family}: not on this week's cue list`); continue; }
+        const body = str(d, "body")!;
+        const v = await draftCheck(tx, body, "batch", null);
+        if (v.length) problems.push(`${f.family}: ${v.join("; ")}`);
+        rows.push({ person_id: p.parent_id, body, family: f.family });
+      }
+      const existing = await tx`select body from drafts where batch_id = ${c.batch_id} and status <> 'skipped'`;
+      const variation = checkBatchVariation([...existing.map((e) => e.body as string), ...rows.map((r) => r.body)]);
+      if (problems.length || variation.length) throw new ToolError(`Rewrite (nothing was saved): ${[...problems, ...variation].join(" | ")}`);
+      const [{ n }] = await tx`select coalesce(max(sort_order), 0)::int as n from drafts where batch_id = ${c.batch_id}`;
+      let i = n;
+      for (const r of rows) {
+        await tx`insert into drafts (batch_id, person_id, body, sort_order) values (${c.batch_id}, ${r.person_id}, ${r.body}, ${++i})
+                 on conflict (batch_id, person_id) where person_id is not null do update set body = excluded.body`;
+      }
+      return { added: rows.map((r) => r.family) };
+    },
+  },
+  {
+    name: "get_parent_cue",
+    description: "This week's parent cue and its drafts (family, text, status).",
+    inputSchema: obj({}), annotations: { readOnlyHint: true }, roles: FAMILY_ROLES,
+    run: async (tx) => {
+      const c = await cueBatch(tx);
+      const names = new Map((await families(tx)).flatMap((f) => f.parents.map((p) => [p.id, `${p.name} (${f.family})`] as const)));
+      const drafts = await tx`select id, person_id, body, status from drafts where batch_id = ${c.batch_id} order by sort_order`;
+      return { week_of: c.week_of, question: c.question, status: c.status,
+               drafts: drafts.map((d) => ({ id: d.id, to: names.get(d.person_id) ?? "?", body: d.body, status: d.status })) };
+    },
+  },
+  {
+    name: "finish_parent_cue",
+    description: "Mark this week's cue drafts ready for the pastor's review in the app. Does not approve or send anything.",
+    inputSchema: obj({}), roles: FAMILY_ROLES,
+    run: async (tx) => {
+      const c = await cueBatch(tx);
+      if (c.status !== "draft") throw new ToolError(`Already ${c.status}.`);
+      const bodies = (await tx`select body from drafts where batch_id = ${c.batch_id}`).map((r) => r.body as string);
+      if (!bodies.length) throw new ToolError("Add drafts first.");
+      await tx`update batches set status = 'review' where id = ${c.batch_id}`;
+      return { drafts: bodies.length, next: "Review and send in the app (Batches)." };
+    },
+  },
+  {
+    name: "handoff_to_youth",
+    description: "Children's pastor: hand a child moving up to the youth pastor, with a note. Also lists kids near the youth age when called with list=true.",
+    inputSchema: obj({ child: { type: "string" }, note: { type: "string" }, list: { type: "boolean" } }),
+    roles: FAMILY_ROLES,
+    run: async (tx, a) => {
+      if (bool(a, "list")) return tx`select name, family, birthday, handed_off from moving_to_youth(60)`;
+      const k = await child(tx, str(a, "child"));
+      await tx`select handoff_to_youth(${k.id}, ${str(a, "note")})`;
+      return { handed_off: k.name };
+    },
+  },
+  {
+    name: "flag_for_pastor",
+    description: "Tell the family's pastor (Roy/Elissa) something they should know, with a short reason. Don't include anything the family shared in confidence without their OK.",
+    inputSchema: obj({ family: { type: "string" }, reason: { type: "string" } }, ["family", "reason"]),
+    roles: FAMILY_ROLES,
+    run: async (tx, a) => {
+      const f = await family(tx, str(a, "family"));
+      await tx`select flag_for_pastor(${f.household_id}, ${str(a, "reason")})`;
+      return { flagged: f.family };
+    },
+  },
+];
+
+export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools, ...careTools, ...ringTools, ...networkTools, ...eventTools, ...circleTools, ...prayerTeamTools, ...familyTools];

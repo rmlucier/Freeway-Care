@@ -40,7 +40,7 @@ import java.time.LocalDate
 
 /** Phone setup for background capture, plus sign-out. Each switch explains exactly what is kept. */
 @Composable
-fun SetupScreen(isStaff: Boolean, onSignOut: () -> Unit) {
+fun SetupScreen(isStaff: Boolean, onSignOut: () -> Unit, isFamily: Boolean = false) {
     val ctx = LocalContext.current
     var tick by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) { tick++; onPauseOrDispose { } }
@@ -63,6 +63,22 @@ fun SetupScreen(isStaff: Boolean, onSignOut: () -> Unit) {
             if (android.os.Build.VERSION.SDK_INT >= 33) Item("Reminders",
                 "7am Today list, a nudge when someone has waited 20 hours, promises due, Sunday 1pm check-in. Nothing else, no badges.",
                 Capture.granted(ctx, Manifest.permission.POST_NOTIFICATIONS).also { tick }) { perms.launch(Manifest.permission.POST_NOTIFICATIONS) }
+            HorizontalDivider()
+            RestSettings()
+            HorizontalDivider()
+        }
+        if (isFamily) {
+            val repo = remember { church.freeway.care.data.FamilyRepo(ctx) }
+            val scope = rememberCoroutineScope()
+            var choose by remember { mutableStateOf(false) }
+            var days by remember { mutableStateOf<Int?>(null) }
+            LaunchedEffect(Unit) { days = runCatching { repo.settings()?.rhythmDays }.getOrNull() }
+            SectionTitle("Families")
+            ListItem(headlineContent = { Text("How often to connect with each family") },
+                supportingContent = { Text(when (days) { 7 -> "Once a week"; 14 -> "Once every 2 weeks"; 30 -> "Once a month"; else -> "Not set" }) },
+                trailingContent = { OutlinedButton(onClick = { choose = true }) { Text("Change") } })
+            if (choose) RhythmChooser(onChosen = { d -> scope.launch { runCatching { repo.setRhythm(d) }; days = d; choose = false } },
+                onDismiss = { choose = false })
             HorizontalDivider()
             RestSettings()
             HorizontalDivider()
