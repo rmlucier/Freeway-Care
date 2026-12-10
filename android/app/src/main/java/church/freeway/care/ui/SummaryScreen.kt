@@ -42,6 +42,7 @@ fun SummaryScreen() {
             Markdownish(s.s("body_md") ?: "")
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
         }
+        BoardSnapshotCard()
     }
 }
 
