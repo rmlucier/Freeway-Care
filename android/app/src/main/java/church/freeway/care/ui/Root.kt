@@ -79,8 +79,15 @@ fun FreewayCareRoot(onUnlock: () -> Unit) {
     FreewayTheme {
         when (status) {
             is SessionStatus.Initializing -> Centered { CircularProgressIndicator() }
+            // The lock covers the app instead of replacing it, so unlocking lands exactly where you left off
+            // (screen, profile, tab, scroll). The app itself only starts after the first unlock.
             is SessionStatus.Authenticated -> if (setPw) SetNewPassword { LaunchRequest.setPassword.value = false }
-                else if (locked) LockScreen(onUnlock) else HomeScreen()
+                else androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+                    var started by remember { mutableStateOf(false) }   // not saveable: after process death, nothing loads behind the lock
+                    if (!locked) started = true
+                    if (started) HomeScreen()
+                    if (locked) LockScreen(onUnlock)
+                }
             else -> LoginScreen()
         }
     }
@@ -176,7 +183,8 @@ fun SetNewPassword(onDone: () -> Unit) {
 @Composable
 fun LockScreen(onUnlock: () -> Unit) {
     LaunchedEffect(Unit) { onUnlock() }
-    androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.background) {
+    androidx.activity.compose.BackHandler { }   // Back can't reach the app underneath while locked
+    androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
         Centered {
             androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Lock, contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(bottom = Space.l).size(40.dp))

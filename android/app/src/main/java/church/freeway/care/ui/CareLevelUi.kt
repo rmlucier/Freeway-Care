@@ -59,7 +59,7 @@ fun CareBadge(c: CareLevel, onClick: () -> Unit) {
 
 /** Person header: Care Level badge (tap = why, pastors can pin), plus the Paul & Timothy row. */
 @Composable
-fun PersonCareLevel(personId: String, isPastor: Boolean, onOpenPerson: (String) -> Unit) {
+fun PersonCareLevel(personId: String, isPastor: Boolean, onOpenPerson: (String) -> Unit, showBadge: Boolean = true) {
     val ctx = LocalContext.current
     val repo = remember { CareLevelRepo(ctx) }
     val scope = rememberCoroutineScope()
@@ -77,7 +77,7 @@ fun PersonCareLevel(personId: String, isPastor: Boolean, onOpenPerson: (String) 
         }.getOrDefault(emptyList())
     }
     val c = level ?: return
-    CareBadge(c) { showWhy = true }
+    if (showBadge) CareBadge(c) { showWhy = true }
     val paul = mentors.firstOrNull { it.first.timothyId == personId && it.first.kind == "paul_timothy" }
     val timothys = mentors.filter { it.first.paulId == personId && it.first.kind == "paul_timothy" }
     val barnabas = mentors.filter { it.first.kind == "barnabas" }

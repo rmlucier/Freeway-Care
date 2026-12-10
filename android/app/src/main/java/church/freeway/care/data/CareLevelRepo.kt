@@ -19,6 +19,12 @@ data class CareLevel(
 data class Mentorship(val id: String, val kind: String, val status: String, val paulId: String, val timothyId: String,
                       val focus: String?, val lastMetOn: String?, val stalled: Boolean)
 
+/** Same cut-offs as the database's care_band(level). */
+fun careBand(level: Int?): String = when {
+    level == null -> "new"; level <= 2 -> "care_now"; level <= 4 -> "outreach"
+    level <= 6 -> "connection"; level <= 8 -> "next_step"; else -> "thriving"
+}
+
 object Bands {
     val order = listOf("care_now", "outreach", "connection", "next_step", "thriving", "new")
     fun label(band: String) = when (band) {

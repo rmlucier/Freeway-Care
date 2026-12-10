@@ -201,6 +201,11 @@ class Repo(private val context: Context) {
         sb.postgrest.rpc("edit_contact", buildJsonObject { put("p_id", id); put("p_channel", channel) })
     }
 
+    /** Path stage is a plain fact on people (RLS: pastoral only); the people audit trigger and path_stage_changes log it. */
+    suspend fun setPathStage(personId: String, stage: String?) {
+        sb.from("people").update(buildJsonObject { put("path_stage", stage) }) { filter { eq("id", personId) } }
+    }
+
     /** Admin: not a Freeway person (gave once, another church…). Hidden for good; undo with triage_person 'undo'. */
     suspend fun markNotOurs(personId: String, reason: String, note: String?) {
         sb.postgrest.rpc("mark_not_ours", buildJsonObject { put("p_person", personId); put("p_reason", reason); put("p_note", note) })
