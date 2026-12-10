@@ -3,7 +3,7 @@
 // query inside a transaction as that pastor (role authenticated + JWT claims),
 // so Postgres RLS decides what Claude can see — exactly what the pastor can see.
 import type { Sql, TransactionSql } from "npm:postgres@3.4.7";
-import { tools, ToolError, type Deps } from "./tools.ts";
+import { canUse, FAMILY_ROLES, PASTOR_ROLES, tools, ToolError, type Deps } from "./tools.ts";
 
 // Changes whenever the tool set changes, so Claude sees a new server version and reloads the list.
 export const SERVER_VERSION = `0.2.${tools.length}-${[...tools.map((t) => t.name).join(",")].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7).toString(36)}`;
@@ -19,6 +19,11 @@ Rules (SPEC §11):
 - Never invent dates. "Friday" means the next Friday.
 - There are no giving records and there never will be. Don't ask for or store amounts.
 - Every read of care items and every write is logged in the audit log as you, acting for this pastor.`;
+
+export const FAMILY_NOTE = `
+Family ministry: you help a kids/youth pastor disciple children by helping parents lead them. You see only their families.
+- Never text a child. Every text goes to a parent.
+- A parent's Care Level label is shown only so you can be gentle. Never mention it, or that their pastor is involved, in anything you write.`;
 
 type Json = Record<string, unknown>;
 interface Caller { pastorId: string; churchId: string; name: string; role: string }
@@ -82,9 +87,10 @@ export function makeHandler(sql: Sql, deps: Deps = {}) {
 
     const caller = await authenticate(sql, tokenFrom(req));
     if (!caller) return json(rpcError(null, -32001, "Unauthorized"), 401, { "www-authenticate": "Bearer" });
-    if (!["admin", "pastor"].includes(caller.role)) {
+    if (![...PASTOR_ROLES, ...FAMILY_ROLES].includes(caller.role)) {
       return json(rpcError(null, -32001, "This connector is for pastors only"), 403);
     }
+    const mine = tools.filter((t) => canUse(t, caller.role));
 
     let msg: Json;
     try { msg = await req.json(); } catch { return json(rpcError(null, -32700, "Parse error"), 400); }
@@ -100,19 +106,19 @@ export function makeHandler(sql: Sql, deps: Deps = {}) {
           protocolVersion: SUPPORTED_VERSIONS.includes(asked) ? asked : SUPPORTED_VERSIONS[0],
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: "freeway-care", version: SERVER_VERSION },
-          instructions: `${INSTRUCTIONS}\nYou are acting for ${caller.name}.`,
+          instructions: `${INSTRUCTIONS}${FAMILY_ROLES.includes(caller.role) ? FAMILY_NOTE : ""}\nYou are acting for ${caller.name}.`,
         }));
       }
       case "ping":
         return json(rpcResult(id, {}));
       case "tools/list":
         return json(rpcResult(id, {
-          tools: tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema,
+          tools: mine.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema,
                                      annotations: t.annotations })),
         }));
       case "tools/call": {
         const name = String(params?.name ?? "");
-        const tool = tools.find((t) => t.name === name);
+        const tool = mine.find((t) => t.name === name);
         if (!tool) return json(rpcError(id, -32602, `Unknown tool: ${name}`));
         const args = (params?.arguments ?? {}) as Json;
         try {

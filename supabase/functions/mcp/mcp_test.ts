@@ -394,3 +394,45 @@ Deno.test("Prayer team needs permission; meetings; milestones", async () => {
   assert(Array.isArray(sum.data.milestones_next_14_days));
   await sql`delete from prayer_team`; await sql`delete from meetings`; await sql`delete from prayer_requests where request = 'new job'`;
 });
+
+Deno.test("Family ministry: kids pastor sees only family tools and their families", async () => {
+  const KARA = "00000000-0000-0000-0000-0000000000a5";
+  await sql`insert into auth.users (id, instance_id, aud, role, email) values (${KARA}, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'kids@example.test')`;
+  await sql`insert into pastors (id, church_id, name, role) values (${KARA}, '00000000-0000-0000-0000-00000000c001', 'Kara Kids', 'children_pastor')`;
+  tok.kara = await mint(KARA);
+  try {
+    const list = (await rpc(tok.kara, "tools/list")).body.result.tools.map((t: { name: string }) => t.name);
+    assert(list.includes("today_families") && !list.includes("search_people") && !list.includes("care_level"), list.join(","));
+    assert(!(await rpc(tok.roy, "tools/list")).body.result.tools.some((t: { name: string }) => t.name === "today_families"));
+    assertEquals((await rpc(tok.kara, "tools/call", { name: "get_person", arguments: { person: "Dave Demo" } })).body.error?.code, -32602, "pastor tools are hidden");
+    const init = await rpc(tok.kara, "initialize", { protocolVersion: "2025-06-18" });
+    assertMatch(init.body.result.instructions, /Never text a child/);
+
+    const fams = await call("kara", "list_families");
+    assertEquals(fams.data.length, 1, fams.text);
+    const f = await call("kara", "get_family", { family: "Penny" });
+    assertEquals(f.data.family, "Pete & Paula Practice", f.text);
+    assert((await call("kara", "get_family", { family: "Dave" })).isError, "Dave's family is out of range");
+    assert(!(await call("kara", "add_child_note", { child: "Penny", body: "Memory verse Joshua 1:9", kind: "working_on" })).isError);
+    assert(!(await call("kara", "add_child_milestone", { child: "Penny", kind: "first_serve" })).isError);
+    assert(!(await call("kara", "set_family_rhythm", { days: 14 })).isError);
+    assert((await call("kara", "today_families")).data.length <= 3);
+
+    const cue = await call("kara", "create_parent_cue", { story: "Daniel", big_idea: "God is with us", question: "When were you brave?" });
+    assertEquals(cue.data.write_for.length, 1, cue.text);
+    const d = await call("kara", "add_parent_cue_drafts", { drafts: [{ family: "Practice", body: "Pete, Sunday Penny heard about Daniel. Ask her at dinner when she was brave this week." }] });
+    assert(!d.isError, d.text);
+    assertEquals((await call("kara", "get_parent_cue")).data.drafts.length, 1);
+    assert(!(await call("kara", "finish_parent_cue")).isError);
+    assert(!(await call("kara", "log_family_contact", { family: "Practice", channel: "sms" })).isError);
+    assert(!(await call("kara", "flag_for_pastor", { family: "Practice", reason: "Asked about baptism for Penny" })).isError);
+    const [{ n }] = await sql`select count(*)::int as n from audit_log where via = 'claude' and table_name = 'child_notes' and actor = ${KARA}`;
+    assert(n >= 1, "child note write audited as Claude");
+  } finally {
+    await sql`delete from batches where created_by = ${KARA}`; await sql`delete from parent_cues`; await sql`delete from child_notes`;
+    await sql`delete from family_handoffs`; await sql`delete from child_milestones`; await sql`delete from contact_events where pastor_id = ${KARA}`;
+    await sql`update people set first_served_on = null where id = '00000000-0000-0000-0000-000000000004'`;
+    await sql`delete from mcp_tokens where pastor_id = ${KARA}`; await sql`delete from family_ministry`;
+    await sql`delete from pastors where id = ${KARA}`; await sql`delete from auth.users where id = ${KARA}`;
+  }
+});

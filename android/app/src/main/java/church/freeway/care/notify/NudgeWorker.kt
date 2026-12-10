@@ -43,6 +43,15 @@ class NudgeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
             val state = app.db.syncState()
             val now = LocalDateTime.now()
             val today = now.toLocalDate().toString()
+            if (role == "children_pastor" || role == "youth_pastor") {
+                // Kids/youth pastors: one 7am line with today's families. No vibe check, no person nudges.
+                if (NudgeLogic.todayDue(now, state.get("n_today"))) {
+                    val n = sb.postgrest.rpc("today_families").decodeList<JsonObject>().size
+                    if (n > 0) notify(1, "Today: $n ${if (n == 1) "family" else "families"} to connect with", "ftoday")
+                    state.put(SyncStateEntity("n_today", today))
+                }
+                return Result.success()
+            }
             // Monthly vibe check: pastors and staff alike.
             if (NudgeLogic.vibeDue(now, state.get("n_vibe"), state.get("vibe_day")?.toIntOrNull() ?: 1)) {
                 val n = sb.postgrest.rpc("vibe_queue").decodeList<JsonObject>().size

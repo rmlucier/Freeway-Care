@@ -16,6 +16,7 @@ import kotlinx.serialization.json.put
 /** Batches (admin). Claude drafts; the pastor approves, edits, skips, and sends here. */
 class BatchRepo(context: Context) {
     private val sb = context.app.supabase
+    private val ctx = context.applicationContext
 
     data class Claim(val state: String, val draftId: String?, val body: String?, val phones: List<String>,
                      val names: List<String>, val waitSeconds: Int)
@@ -30,7 +31,19 @@ class BatchRepo(context: Context) {
     suspend fun drafts(batchId: String): List<JsonObject> =
         sb.from("drafts").select(Columns.raw("id, body, status, sort_order, error, person_id, thread_id, people(first_name, nickname, last_name, phone_e164), threads(label, thread_members(people(phone_e164)))")) {
             filter { eq("batch_id", batchId) }; order("sort_order", Order.ASCENDING)
-        }.decodeList()
+        }.decodeList<JsonObject>().let { rows -> withFamilyNames(rows) }
+
+    /** Kids/youth pastors can't read people rows; fill parent names for their parent-cue drafts. */
+    private suspend fun withFamilyNames(rows: List<JsonObject>): List<JsonObject> {
+        if (rows.none { it["people"] !is JsonObject && it.s("person_id") != null }) return rows
+        val parents = runCatching { FamilyRepo(ctx).all().flatMap { it.parents } }.getOrDefault(emptyList()).associateBy { it.id }
+        return rows.map { r ->
+            val p = parents[r.s("person_id")] ?: return@map r
+            if (r["people"] is JsonObject) r else JsonObject(r + ("people" to buildJsonObject {
+                put("first_name", p.name.substringBefore(' ')); put("last_name", p.name.substringAfter(' ', "")); put("phone_e164", p.phone)
+            }))
+        }
+    }
 
     suspend fun setStatus(draftId: String, status: String) {
         sb.from("drafts").update(buildJsonObject { put("status", status) }) { filter { eq("id", draftId) } }

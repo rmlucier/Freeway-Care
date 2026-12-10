@@ -106,7 +106,7 @@ fun LockScreen(onUnlock: () -> Unit) {
     }
 }
 
-private val TOP_ROUTES = listOf("today", "people", "prayer", "promises", "sunday", "levels", "rings")
+private val TOP_ROUTES = listOf("today", "people", "prayer", "promises", "sunday", "levels", "rings", "ftoday", "families")
 
 /** Set by MainActivity when the home-screen widget opens the app straight to a quick note. */
 object LaunchRequest {
@@ -134,8 +134,10 @@ fun HomeScreen() {
         nav.navigate(if (r.startsWith("person:")) "person/${r.removePrefix("person:")}" else r)
     }
     val share by LaunchRequest.share.collectAsState()
-    LaunchedEffect(share, role) { if (share && role != null && role != "staff") { LaunchRequest.share.value = false; nav.navigate("share") } }
+    LaunchedEffect(share, role) { if (share && role != null && role in listOf("admin", "pastor")) { LaunchRequest.share.value = false; nav.navigate("share") } }
     val staff = role == "staff"
+    // Kids/youth pastors: parent-first home, their families only (§10d.6)
+    val family = role == "children_pastor" || role == "youth_pastor"
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route ?: ""
     Scaffold(
@@ -144,17 +146,17 @@ fun HomeScreen() {
                 route.startsWith("person") -> "Person"; route.startsWith("note") -> "Quick note"
                 route == "people" -> "People"; route == "sunday" -> "Sunday"; route == "prayer" -> "Prayer"
                 route == "promises" -> "Promises"; route.startsWith("batch") -> "Batches"; route == "summary" -> "This week"
-                route == "setup" -> "Setup"; route == "levels" -> "Care levels"; route == "rings" -> "Rings"; route == "vibe" -> "Vibe check"; route == "network" -> "Network"; route == "events" -> "Events"; route == "caretasks" -> "Care tasks"; route.startsWith("event/") -> "Who to invite"; route == "checkin" -> "Sunday check-in"; route == "share" -> "Who was that with?"; else -> "Today" }) },
+                route == "setup" -> "Setup"; route == "levels" -> "Care levels"; route == "rings" -> "Rings"; route == "vibe" -> "Vibe check"; route == "network" -> "Network"; route == "events" -> "Events"; route == "caretasks" -> "Care tasks"; route.startsWith("event/") -> "Who to invite"; route == "checkin" -> "Sunday check-in"; route == "share" -> "Who was that with?"; route == "families" -> "Families"; route.startsWith("family/") -> "Family"; route == "cue" -> "Parent cue"; else -> "Today" }) },
                 navigationIcon = { if (nav.previousBackStackEntry != null && route !in TOP_ROUTES) TextButton(onClick = { nav.popBackStack() }) { Text("Back") } },
                 actions = {
-                    if (role == "admin" && !route.startsWith("batch")) TextButton(onClick = { nav.navigate("batches") }) { Text("Batches") }
-                    if (!staff && route != "rings") TextButton(onClick = { nav.navigate("rings") }) { Text("Rings") }
+                    if ((role == "admin" || family) && !route.startsWith("batch")) TextButton(onClick = { nav.navigate("batches") }) { Text("Batches") }
+                    if (!staff && !family && route != "rings") TextButton(onClick = { nav.navigate("rings") }) { Text("Rings") }
                     if (!route.startsWith("setup")) TextButton(onClick = { nav.navigate("setup") }) { Text("Setup") }
                 })
         },
         bottomBar = {
             NavigationBar {
-                val tabs = if (staff) listOf("sunday" to "Sunday", "levels" to "Care levels", "rings" to "Rings")
+                val tabs = if (family) listOf("ftoday" to "Today", "families" to "Families") else if (staff) listOf("sunday" to "Sunday", "levels" to "Care levels", "rings" to "Rings")
                     else listOf("today" to "Today", "people" to "People", "prayer" to "Prayer", "promises" to "Promises", "sunday" to "Sunday")
                 tabs.forEach { (r, label) ->
                     NavigationBarItem(selected = route == r, icon = {}, label = { Text(label) }, onClick = {
@@ -164,16 +166,20 @@ fun HomeScreen() {
             }
         },
         floatingActionButton = {
-            if (!staff && !route.startsWith("note")) androidx.compose.material3.ExtendedFloatingActionButton(
+            if (!staff && !family && !route.startsWith("note")) androidx.compose.material3.ExtendedFloatingActionButton(
                 onClick = { nav.navigate("note?source=app") }) { Text("+ Note") }
         },
     ) { pad ->
         if (role == null) Centered { CircularProgressIndicator() } else
-        androidx.navigation.compose.NavHost(nav, startDestination = if (staff) "sunday" else "today", modifier = Modifier.padding(pad)) {
+        androidx.navigation.compose.NavHost(nav, startDestination = if (family) "ftoday" else if (staff) "sunday" else "today", modifier = Modifier.padding(pad)) {
             composable("today") { TodayScreen(onOpenPerson = { nav.navigate("person/$it") }, onNote = { nav.navigate("note?source=app&person=$it") },
                 onSummary = { nav.navigate("summary") }, onEvents = { nav.navigate("events") },
                 onCareTasks = { nav.navigate("caretasks") }) }
             composable("caretasks") { CareTasksScreen() }
+            composable("ftoday") { FamilyTodayScreen(onOpenFamily = { nav.navigate("family/$it") }, onCue = { nav.navigate("cue") }) }
+            composable("families") { FamiliesScreen(onOpenFamily = { nav.navigate("family/$it") }) }
+            composable("family/{id}") { e -> FamilyScreen(e.arguments?.getString("id") ?: "", isChildrensPastor = role == "children_pastor") }
+            composable("cue") { ParentCueScreen(onDone = { nav.popBackStack() }) }
             composable("events") { EventsScreen(onOpenEvent = { nav.navigate("event/$it") }, onOpenPerson = { nav.navigate("person/$it") }) }
             composable("event/{id}") { e -> EventInviteScreen(e.arguments?.getString("id") ?: "", onOpenPerson = { nav.navigate("person/$it") }) }
             composable("summary") { SummaryScreen() }
@@ -185,7 +191,7 @@ fun HomeScreen() {
             composable("people") { PeopleScreen(onOpenPerson = { nav.navigate("person/$it") }) }
             composable("sunday") { SundayScreen(isStaff = staff, onCheckin = { nav.navigate("checkin") }) }
             composable("prayer") { PrayerScreen(onOpenPerson = { nav.navigate("person/$it") }) }
-            composable("setup") { SetupScreen(isStaff = staff, onSignOut = {
+            composable("setup") { SetupScreen(isStaff = staff || family, isFamily = family, onSignOut = {
                 scope.launch {
                     // Signing out wipes the phone copy. Nothing pastoral stays on a signed-out device.
                     withContext(Dispatchers.IO) { app.db.clearAllTables() }
