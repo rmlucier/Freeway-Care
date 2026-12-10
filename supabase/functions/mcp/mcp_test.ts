@@ -632,3 +632,33 @@ Deno.test("Muse photo links: public https hosts only", async () => {
     assert(!allowedPhotoUrl(bad), bad);
   }
 });
+
+Deno.test("Attendance pattern feeds the ring; contact log mistakes can be removed (audited)", async () => {
+  const set = await call("roy", "set_attendance_pattern", { person: "Pete Practice", pattern: "weekly" });
+  assert(!set.isError, set.text);
+  assertEquals(set.data.comes, "weekly");
+  const [c] = await sql`select reasons from connectedness c join people p on p.id = c.person_id where p.first_name = 'Pete' and p.last_name = 'Practice'`;
+  assert(c && c.reasons.some((r: string) => r.startsWith("comes weekly")), JSON.stringify(c));
+  assert(!(await call("roy", "set_attendance_pattern", { person: "Pete Practice", pattern: "clear" })).isError);
+  assert((await call("roy", "set_attendance_pattern", { person: "Pete Practice", pattern: "daily" })).isError, "bad pattern");
+
+  assert(!(await call("roy", "log_contact", { person: "Pete Practice", channel: "call", direction: "out" })).isError);
+  const before = (await sql`select count(*)::int as n from contact_events ce join people p on p.id = ce.person_id where p.first_name = 'Pete' and ce.channel = 'call'`)[0].n;
+  assert((await call("elissa", "undo_contact_log", { person: "Pete Practice", channel: "call" })).isError, "not Elissa's log");
+  const r = await call("roy", "undo_contact_log", { person: "Pete Practice", channel: "call" });
+  assert(!r.isError, r.text);
+  assertEquals((await sql`select count(*)::int as n from contact_events ce join people p on p.id = ce.person_id where p.first_name = 'Pete' and ce.channel = 'call'`)[0].n, before - 1);
+  assert((await sql`select count(*)::int as n from audit_log where table_name = 'contact_events' and action = 'delete' and via = 'claude'`)[0].n >= 1, "audited");
+});
+
+Deno.test("Muse key works from an API Key field; a new key revokes the old one", async () => {
+  const [{ t: k1 }] = await sql`select issue_muse_token('Muse', '00000000-0000-0000-0000-00000000c001') as t`;
+  const list = (h: Record<string, string>) => handler(new Request("http://x/functions/v1/mcp", { method: "POST", headers: h,
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) })).then((r) => r.status);
+  assertEquals(await list({ "x-api-key": k1 }), 200);
+  assertEquals(await list({ authorization: k1 }), 200);
+  const [{ t: k2 }] = await sql`select issue_muse_token('Muse', '00000000-0000-0000-0000-00000000c001') as t`;
+  assertEquals(await list({ "x-api-key": k1 }), 401, "old key off");
+  assertEquals(await list({ authorization: `Bearer ${k2}` }), 200);
+  await sql`delete from mcp_tokens where kind = 'muse'`;
+});

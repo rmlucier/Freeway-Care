@@ -1,6 +1,8 @@
 package church.freeway.care.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
@@ -42,6 +44,9 @@ fun PersonScreen(id: String, onNote: (String) -> Unit, onOpenPerson: (String) ->
     val scope = rememberCoroutineScope()
     var person by remember { mutableStateOf<JsonObject?>(null) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    var undo by remember { mutableStateOf<Pair<String, String>?>(null) }   // (log id, what was logged)
+    var timelineKey by remember { mutableIntStateOf(0) }
+    LaunchedEffect(undo) { if (undo != null) { kotlinx.coroutines.delay(15_000); undo = null } }
     LaunchedEffect(id) { person = runCatching { repo.person(id) }.getOrNull() }
     val p = person ?: return Centered { Text("Loading…") }
     val phone = p.s("phone_e164")
@@ -56,22 +61,29 @@ fun PersonScreen(id: String, onNote: (String) -> Unit, onOpenPerson: (String) ->
             DataRequestButton(id)
             PersonCareLevel(id, isPastor = true, onOpenPerson = onOpenPerson)
             PersonRing(id, isPastor = true)
+            AttendPicker(repo, id, p.s("attend_pattern"))
             LastMetRow(id, onNote = onNote)
             Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (phone != null && p.s("do_not_text") != "true") Button(onClick = {
-                    scope.launch { repo.logContact(id, "sms", "out", "tap_to_text") }; ctx.openText(phone, null)
+                    scope.launch { undo = repo.logContact(id, "sms", "out", "tap_to_text") to "Logged a text"; timelineKey++ }; ctx.openText(phone, null)
                 }) { Text("Text") }
                 if (phone != null) OutlinedButton(onClick = {
-                    scope.launch { repo.logContact(id, "call", "out", "tap_to_call") }; ctx.openDialer(phone)
+                    scope.launch { undo = repo.logContact(id, "call", "out", "tap_to_call") to "Logged a call"; timelineKey++ }; ctx.openDialer(phone)
                 }) { Text("Call") }
                 OutlinedButton(onClick = { onNote(id) }) { Text("Note") }
+            }
+            undo?.let { (logId, label) ->
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Text(label, style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { scope.launch { runCatching { repo.removeContact(logId) }; undo = null; timelineKey++ } }) { Text("Undo") }
+                }
             }
         }
         TabRow(selectedTabIndex = tab) {
             TABS.forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) }) }
         }
         when (tab) {
-            0 -> TimelineTab(repo, id)
+            0 -> TimelineTab(repo, id, timelineKey)
             1 -> AboutTab(repo, id)
             2 -> CareTab(repo, id)
             else -> PromisesTab(repo, id)
@@ -80,12 +92,73 @@ fun PersonScreen(id: String, onNote: (String) -> Unit, onOpenPerson: (String) ->
 }
 
 @Composable
-private fun TimelineTab(repo: Repo, id: String) {
+private fun TimelineTab(repo: Repo, id: String, reloadKey: Int) {
+    val scope = rememberCoroutineScope()
+    var reload by remember { mutableIntStateOf(0) }
     var items by remember { mutableStateOf<List<TimelineItem>?>(null) }
-    LaunchedEffect(id) { items = runCatching { repo.timeline(id) }.getOrDefault(emptyList()) }
+    var editing by remember { mutableStateOf<TimelineItem?>(null) }
+    LaunchedEffect(id, reloadKey, reload) { items = runCatching { repo.timeline(id) }.getOrDefault(emptyList()) }
     val list = items ?: return Centered { Text("Loading…") }
     if (list.isEmpty()) return Centered { Text("Nothing yet. Add a note after you talk.") }
-    LazyColumn { items(list) { ListItem(overlineContent = { Text("${shortDate(it.at)} · ${it.kind}") }, headlineContent = { Text(it.text) }); HorizontalDivider() } }
+    LazyColumn {
+        item { Text("Your contact logs: swipe left to remove, right to change.", style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
+        items(list) { it ->
+            val row = @Composable { ListItem(overlineContent = { Text("${shortDate(it.at)} · ${it.kind}") }, headlineContent = { Text(it.text) }) }
+            if (it.contactId != null && it.mine) {
+                val state = androidx.compose.material3.rememberSwipeToDismissBoxState(confirmValueChange = { v ->
+                    when (v) {
+                        androidx.compose.material3.SwipeToDismissBoxValue.EndToStart -> {
+                            scope.launch { runCatching { repo.removeContact(it.contactId!!) }; reload++ }; true }
+                        androidx.compose.material3.SwipeToDismissBoxValue.StartToEnd -> { editing = it; false }
+                        else -> false
+                    }
+                })
+                androidx.compose.material3.SwipeToDismissBox(state, backgroundContent = {
+                    val remove = state.dismissDirection == androidx.compose.material3.SwipeToDismissBoxValue.EndToStart
+                    Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        horizontalArrangement = if (remove) Arrangement.End else Arrangement.Start) {
+                        Text(if (remove) "Remove" else "Change", color = if (remove) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                    }
+                }) { androidx.compose.material3.Surface { row() } }
+            } else row()
+            HorizontalDivider()
+        }
+    }
+    editing?.let { e ->
+        androidx.compose.material3.AlertDialog(onDismissRequest = { editing = null },
+            title = { Text("What was it?") },
+            text = { Column {
+                listOf("call" to "Call", "sms" to "Text", "in_person" to "In person", "video" to "Video", "email" to "Email", "card" to "Card").forEach { (k, label) ->
+                    TextButton(onClick = { scope.launch { runCatching { repo.editContactChannel(e.contactId!!, k) }; editing = null; reload++ } }) { Text(label) }
+                }
+            } },
+            confirmButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } })
+    }
+}
+
+private val ATTEND = listOf("weekly" to "Weekly", "often" to "2–3× a month", "monthly" to "Monthly",
+    "few_months" to "Every few months", "holidays" to "Holidays only", "rarely" to "Not in a year+")
+
+/** How often they come, from what the pastor knows. Feeds their ring. Nobody marks attendance each Sunday. */
+@Composable
+private fun AttendPicker(repo: Repo, id: String, initial: String?) {
+    val scope = rememberCoroutineScope()
+    var value by remember(id) { mutableStateOf(initial) }
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { open = true }) {
+            Text("Comes: " + (ATTEND.firstOrNull { it.first == value }?.second ?: "not set"))
+        }
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            (ATTEND + (null to "Not sure (clear)")).forEach { (k, label) ->
+                androidx.compose.material3.DropdownMenuItem(text = { Text(label) }, onClick = {
+                    open = false
+                    scope.launch { runCatching { repo.setAttendPattern(id, k) }.onSuccess { value = k } }
+                })
+            }
+        }
+    }
 }
 
 private val ABOUT = listOf(

@@ -587,26 +587,33 @@ async function resolveMany(tx: TransactionSql, refs: string[]) {
 
 const attendanceTools: Tool[] = [
   {
-    name: "mark_attended",
-    description: "Mark who was at a service (adults; kids come from PCO Check-Ins). Give names or ids, e.g. everyone the pastor remembers from Sunday. Date defaults to the most recent Sunday. Names that match nobody or several people come back unresolved: ask, then call again with ids.",
-    inputSchema: obj({ people: { type: "array", items: { type: "string" } }, date: { type: "string", description: "YYYY-MM-DD" } }, ["people"]),
+    name: "set_attendance_pattern",
+    description: "Set how often someone comes to church, from what the pastor already knows (\"Aaron hasn't come in 3 years\", \"Dave comes every Sunday except hunting season\"). weekly, often (2–3× a month), monthly, few_months (every few months), holidays (holidays only), rarely (not in a year+), or clear. Feeds their connectedness ring and the care pool. Nobody marks attendance each Sunday.",
+    inputSchema: obj({ person: P, pattern: { type: "string", enum: ["weekly", "often", "monthly", "few_months", "holidays", "rarely", "clear"] } }, ["person", "pattern"]),
     run: async (tx, a) => {
-      const refs = (a.people as string[] | undefined) ?? [];
-      if (!refs.length) throw new ToolError("Give at least one person.");
-      const day = (a.date as string | undefined) ?? lastSunday();
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new ToolError("date must be YYYY-MM-DD");
-      const { found, unresolved } = await resolveMany(tx, refs);
-      let added = 0;
-      for (const p of found) {
-        added += (await tx`insert into attendance (person_id, service_date, source, marked_by)
-                           values (${p.id}, ${day}, 'pastor', auth.uid()) on conflict do nothing returning 1`).length;
-      }
-      return { date: day, marked: found.map((p) => p.name), newly_added: added, unresolved };
+      const p = await person(tx, str(a, "person"));
+      const pat = oneOf(a, "pattern", ["weekly", "often", "monthly", "few_months", "holidays", "rarely", "clear"]);
+      const [r] = await tx`select set_attend_pattern(${p.id}::uuid, ${pat === "clear" ? null : pat}) as label`;
+      return { person: p.name, comes: r.label ?? "not set" };
+    },
+  },
+  {
+    name: "undo_contact_log",
+    description: "Undo a contact the pastor logged by mistake (e.g. tapped Call by accident). Removes the pastor's most recent logged contact with this person in the last 14 days, optionally only of one channel. Audited.",
+    inputSchema: obj({ person: P, channel: { type: "string", enum: ["sms", "call", "in_person", "video", "email", "card"] } }, ["person"]),
+    run: async (tx, a) => {
+      const p = await person(tx, str(a, "person"));
+      const ch = oneOf(a, "channel", ["sms", "call", "in_person", "video", "email", "card"], false);
+      const [c] = await tx`select id, channel, occurred_at from contact_events where person_id = ${p.id} and pastor_id = auth.uid()
+        and occurred_at > now() - interval '14 days' and (${ch}::text is null or channel = ${ch}) order by occurred_at desc limit 1`;
+      if (!c) throw new ToolError(`No contact with ${p.name} logged by you in the last 14 days${ch ? ` (${ch})` : ""}.`);
+      await tx`select remove_contact(${c.id})`;
+      return { person: p.name, removed: { channel: c.channel, when: c.occurred_at } };
     },
   },
   {
     name: "care_pool_summary",
-    description: "How many people are in the database vs. the care pool, and why they're in it (kids' check-ins, marked attendance, groups/serve teams, confirmed by a pastor, new guest, recent contact).",
+    description: "How many people are in the database vs. the care pool, and why they're in it (kids' check-ins, how-often-they-come set by staff, groups/serve teams, confirmed by a pastor, new guest, recent contact).",
     inputSchema: obj({}),
     annotations: { readOnlyHint: true },
     run: async (tx) => (await tx`
@@ -616,7 +623,8 @@ const attendanceTools: Tool[] = [
              count(*) filter (where exists (select 1 from attendance a where a.person_id = p.id and a.service_date >= current_date - 56)))::int as attended_8_weeks,
              count(*) filter (where exists (select 1 from group_members gm join groups g on g.id = gm.group_id where gm.person_id = p.id and not g.archived and g.kind = 'serve_team'))::int as on_serve_team,
              count(*) filter (where exists (select 1 from group_members gm join groups g on g.id = gm.group_id where gm.person_id = p.id and not g.archived and g.kind <> 'serve_team'))::int as in_group,
-             count(*) filter (where p.care_confirmed_at is not null)::int as confirmed_by_pastor
+             count(*) filter (where p.care_confirmed_at is not null)::int as confirmed_by_pastor,
+             count(*) filter (where p.attend_pattern is not null)::int as attendance_pattern_set
       from people p where p.status not in ('moved','left','deceased')`)[0],
   },
   {

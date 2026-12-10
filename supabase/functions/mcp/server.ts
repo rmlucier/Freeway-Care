@@ -37,6 +37,11 @@ export async function sha256Hex(s: string): Promise<string> {
 function tokenFrom(req: Request): string | null {
   const auth = req.headers.get("authorization");
   if (auth?.toLowerCase().startsWith("bearer ")) return auth.slice(7).trim();
+  // Apps with an "API Key" field (e.g. Meta Muse) may send the bare key or an x-api-key / api-key header.
+  for (const v of [auth, req.headers.get("x-api-key"), req.headers.get("api-key")]) {
+    const t = v?.trim();
+    if (t && (t.startsWith("fwc_") || t.startsWith("fwm_"))) return t;
+  }
   // Claude custom connectors take a URL, so also accept .../mcp/<token>
   const parts = new URL(req.url).pathname.split("/").filter(Boolean);
   const last = parts[parts.length - 1];
