@@ -40,11 +40,17 @@ function tokenFrom(req: Request): string | null {
   // Claude custom connectors take a URL, so also accept .../mcp/<token>
   const parts = new URL(req.url).pathname.split("/").filter(Boolean);
   const last = parts[parts.length - 1];
-  if (last && last.startsWith("fwc_")) return last;
+  if (last && (last.startsWith("fwc_") || last.startsWith("fwm_"))) return last;
   return null;
 }
 
 async function authenticate(sql: Sql, token: string | null): Promise<Caller | null> {
+  if (token && /^fwm_[0-9a-f]{64}$/.test(token)) {
+    // Muse: no pastor, write-only into pending_signals.
+    const rows = await sql`update mcp_tokens set last_used_at = now()
+      where token_hash = ${await sha256Hex(token)} and kind = 'muse' and revoked_at is null returning church_id`;
+    return rows.length === 1 ? { pastorId: "", churchId: rows[0].church_id, name: "Muse", role: "muse" } : null;
+  }
   if (!token || !/^fwc_[0-9a-f]{64}$/.test(token)) return null;
   const hash = await sha256Hex(token);
   const rows = await sql`
@@ -87,6 +93,7 @@ export function makeHandler(sql: Sql, deps: Deps = {}) {
 
     const caller = await authenticate(sql, tokenFrom(req));
     if (!caller) return json(rpcError(null, -32001, "Unauthorized"), 401, { "www-authenticate": "Bearer" });
+    if (caller.role === "muse") return await museRequest(sql, caller, req);
     if (![...PASTOR_ROLES, ...FAMILY_ROLES].includes(caller.role)) {
       return json(rpcError(null, -32001, "This connector is for pastors only"), 403);
     }
@@ -142,4 +149,45 @@ export function makeHandler(sql: Sql, deps: Deps = {}) {
         return json(rpcError(id, -32601, `Method not found: ${method}`));
     }
   };
+}
+
+// ── Muse token: one tool, add_signal, write-only into pending_signals (SPEC §11) ──
+const SIGNAL_TYPES = ["baby", "engagement", "wedding", "hospital", "surgery", "death_in_family", "move", "new_job", "job_loss",
+  "graduation", "retirement", "baptism", "salvation", "other"];
+export const MUSE_TOOL = {
+  name: "add_signal",
+  description: "Tell Freeway Care's pastors about a life event someone shared publicly: who, what kind, when, and a link. Never send post text or messages. A pastor confirms the person before it's used.",
+  inputSchema: { type: "object", additionalProperties: false, required: ["name", "event_type"], properties: {
+    name: { type: "string", description: "Full name as shown" }, event_type: { type: "string", enum: SIGNAL_TYPES },
+    event_date: { type: "string", description: "YYYY-MM-DD" }, source_url: { type: "string", description: "https link to the post" } } },
+};
+
+async function museRequest(sql: Sql, caller: Caller, req: Request): Promise<Response> {
+  let msg: Json;
+  try { msg = await req.json(); } catch { return json(rpcError(null, -32700, "Parse error"), 400); }
+  const { id, method, params } = msg as { id?: unknown; method?: string; params?: Json };
+  if (id === undefined) return new Response(null, { status: 202 });
+  if (method === "initialize") {
+    return json(rpcResult(id, { protocolVersion: SUPPORTED_VERSIONS.includes(String(params?.protocolVersion)) ? String(params?.protocolVersion) : SUPPORTED_VERSIONS[0],
+      capabilities: { tools: { listChanged: false } }, serverInfo: { name: "freeway-care-signals", version: "1" },
+      instructions: "Write-only. Send who, event type, date and a link. No post text, no DMs." }));
+  }
+  if (method === "ping") return json(rpcResult(id, {}));
+  if (method === "tools/list") return json(rpcResult(id, { tools: [MUSE_TOOL] }));
+  if (method !== "tools/call") return json(rpcError(id, -32601, `Method not found: ${method}`));
+  if (params?.name !== MUSE_TOOL.name) return json(rpcError(id, -32602, `Unknown tool: ${params?.name}`));
+  const a = (params?.arguments ?? {}) as Record<string, unknown>;
+  const name = typeof a.name === "string" ? a.name.trim() : "";
+  const type = String(a.event_type ?? "");
+  const date = typeof a.event_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(a.event_date) ? a.event_date : null;
+  const url = typeof a.source_url === "string" && /^https:\/\//.test(a.source_url) ? a.source_url.slice(0, 500) : null;
+  const extra = Object.keys(a).filter((k) => !["name", "event_type", "event_date", "source_url"].includes(k));
+  const err = (t: string) => json(rpcResult(id, { content: [{ type: "text", text: t }], isError: true }));
+  if (extra.length) return err(`Only name, event_type, event_date, source_url are accepted (got ${extra.join(", ")}).`);
+  if (name.length < 2 || name.length > 80) return err("name: 2–80 characters.");
+  if (!SIGNAL_TYPES.includes(type)) return err(`event_type must be one of: ${SIGNAL_TYPES.join(", ")}`);
+  try {
+    await sql`select muse_add_signal(${caller.churchId}, ${name}, ${type}, ${date}::date, ${url})`;
+  } catch (e) { return err(`Not saved: ${(e as Error).message}`); }
+  return json(rpcResult(id, { content: [{ type: "text", text: "Saved for a pastor to confirm." }] }));
 }

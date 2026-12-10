@@ -52,6 +52,7 @@ fun TodayScreen(onOpenPerson: (String) -> Unit, onNote: (String) -> Unit, onSumm
     MilestoneCards(onOpenPerson)
     LeaderCheckinCards(onOpenPerson)
     PushCards()
+    SignalCards()
     when {
         error != null && list == null -> Centered { Text(error!!); TextButton(onClick = { reload++ }) { Text("Try again") } }
         list == null -> Centered { Text("Loading…") }
