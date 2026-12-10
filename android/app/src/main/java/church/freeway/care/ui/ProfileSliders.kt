@@ -111,7 +111,7 @@ fun ProfileSliders(personId: String, attend: String?, path: String?) {
         }
         var stage by remember(personId) { mutableStateOf(path) }
         StepSlider("Path", PATH_STEPS.map { it.second }, PATH_STEPS.indexOfFirst { it.first == stage }.takeIf { it >= 0 },
-            emptyLabel = "Not set", color = MaterialTheme.colorScheme.tertiary, pinned = false, why = null, onReset = null) { i ->
+            emptyLabel = "Not set", color = MaterialTheme.colorScheme.secondary, pinned = false, why = null, onReset = null) { i ->
             scope.launch { runCatching { repo.setPathStage(personId, PATH_STEPS[i].first) }.onSuccess { stage = PATH_STEPS[i].first } }
         }
     }

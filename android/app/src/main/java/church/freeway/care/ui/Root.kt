@@ -28,6 +28,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
@@ -105,6 +106,7 @@ fun LoginScreen() {
     var forgot by rememberSaveable { mutableStateOf(false) }
     if (forgot) { ForgotPassword(email, onDone = { forgot = false }); return }
     Centered {
+        ChurchLogo(Modifier.padding(bottom = Space.xl).width(160.dp))
         Text("Freeway Care", style = MaterialTheme.typography.headlineMedium)
         OutlinedTextField(email, { email = it.trim() }, label = { Text("Email") }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth().padding(top = 24.dp))
@@ -186,8 +188,7 @@ fun LockScreen(onUnlock: () -> Unit) {
     androidx.activity.compose.BackHandler { }   // Back can't reach the app underneath while locked
     androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
         Centered {
-            androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Lock, contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(bottom = Space.l).size(40.dp))
+            ChurchLogo(Modifier.padding(bottom = Space.xl).width(160.dp))
             Text("Freeway Care", style = MaterialTheme.typography.headlineMedium)
             Text("Locked to keep care notes private", style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = Space.xs))
