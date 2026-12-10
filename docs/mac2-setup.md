@@ -16,12 +16,14 @@ hosts the Claude desktop app's scheduled tasks. It never holds the backup privat
 
 ## 3. Config on Mac 2: `~/.freeway/backup.env` (chmod 600, never committed)
 ```
+PATH=/opt/homebrew/bin:$PATH
 SUPABASE_DB_URL=<Session pooler URI from Supabase → Connect, with the DB password filled in>
 AGE_RECIPIENT=age1…
 PG_DUMP=/opt/homebrew/opt/postgresql@17/bin/pg_dump
 SUPABASE_URL=https://advzcmzrkqqxwlgluiws.supabase.co
 SUPABASE_PUBLISHABLE_KEY=sb_publishable_…
 ```
+The `PATH` line lets the timers find `age`, which Homebrew installs outside the default path.
 Copy the exact pooler URL from Supabase → Connect → Session pooler. Roy pastes the password.
 
 ## 4. Timers
@@ -87,3 +89,23 @@ Before any church-wide text about an event, ask Claude for broadcast_exclusions 
 - **Daily 6:05 and 13:00, each pastor (needs the Google Calendar connector in that pastor's Claude):** "Read my Google Calendar for the last 2 days and the next 7. Call sync_calendar_meetings with those events (id, title, start, end, location, attendee emails). For each newly held meeting, ask me how it went and offer a quick note."
 - **Daily 6:10, each pastor (needs the Block Scheduling connector):** "Call board_items from Freeway Care. Check my board for matching items, then add the missing ones with add_items. Never put prayer, notes, or ratings on the board."
 - **Mondays 8:00, Roy:** "Call pco_guest_workflow (dry_run first and show me), then run it." Give the workflow number once.
+
+## 7. Dev machine (build and test the app here)
+Two clones: `~/Code/Freeway-Care` is for development. `~/freeway-care` stays on `main` and only runs the timers.
+Tools load from `~/.config/freeway-dev.sh` (Java 17, Android SDK, Homebrew, Docker socket). The Supabase CLI is pinned to 3.5.0.
+Mac 2 has 8 GB of memory, so run the emulator or the local database, not both.
+```
+# App: build, test, open in the emulator
+cd ~/Code/Freeway-Care/android && ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest
+emulator -avd freeway -memory 2048 -no-snapshot-save &
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb shell am start -n church.freeway.care/.MainActivity
+adb emu screenrecord screenshot /tmp   # adb screencap is black: the app blocks screenshots
+adb emu kill
+
+# Database: start Docker, then test
+cd ~/Code/Freeway-Care && colima start && npx supabase db start
+ops/test-db.sh && ops/test-mcp.sh      # test-mcp needs the fresh database test-db leaves
+colima stop
+```
+`android/local.properties` (git-ignored) points the app at local Supabase, never prod.
