@@ -684,6 +684,13 @@ Deno.test("People clean-up: bulk archive inactive, sort the rest, archived leave
     assert(!(await call("roy", "sort_people", { decisions: [{ person: dup.id, choice: "archive" }, { person: old.id, choice: "undo" }] })).isError);
     assert((await sql`select archived_at from people where id = ${dup.id}`)[0].archived_at !== null);
     assert((await sql`select archived_at from people where id = ${old.id}`)[0].archived_at === null, "undo restores");
+    const no = await call("roy", "mark_not_ours", { person: old.id, reason: "other_church", note: "First Baptist" });
+    assert(!no.isError, no.text);
+    const [h] = await sql`select archived_at, archive_reason, archive_note, in_care_pool(p) as pool from people p where id = ${old.id}`;
+    assert(h.archived_at !== null && h.archive_reason === "other_church" && h.archive_note === "First Baptist" && !h.pool, JSON.stringify(h));
+    assert((await call("elissa", "mark_not_ours", { person: old.id, reason: "donor" })).isError, "admin only");
+    await call("roy", "sort_people", { decisions: [{ person: old.id, choice: "undo" }] });
+    assert((await sql`select archive_reason from people where id = ${old.id}`)[0].archive_reason === null, "undo clears the reason");
   } finally {
     await sql`delete from people where pco_id in ('OLD1','DUP1')`;
     await sql`update people set archived_at = null, triage = null, triaged_at = null, triaged_by = null`;

@@ -633,6 +633,16 @@ const attendanceTools: Tool[] = [
     },
   },
   {
+    name: "mark_not_ours",
+    description: "Admin: someone in Planning Center who isn't a Freeway person (gave once, belongs to another church, moved away, deceased). Hides them everywhere, permanently across PCO syncs; not deleted (PCO would re-import). reason: other_church (note = which church), donor, moved, deceased, other. Undo with sort_people choice undo.",
+    inputSchema: obj({ person: P, reason: { type: "string", enum: ["other_church", "donor", "moved", "deceased", "other"] }, note: { type: "string" } }, ["person", "reason"]),
+    run: async (tx, a) => {
+      const p = await person(tx, str(a, "person"));
+      await tx`select mark_not_ours(${p.id}::uuid, ${oneOf(a, "reason", ["other_church", "donor", "moved", "deceased", "other"])}, ${str(a, "note", false)})`;
+      return { person: p.name, hidden: true };
+    },
+  },
+  {
     name: "archive_inactive",
     description: "Admin: archive everyone not yet sorted with no sign of life for N years (no check-in, contact, group, serving, recent first visit, or active family). Call with confirmed=false first to show the count and a sample; confirmed=true only after the pastor says yes. Nothing is deleted.",
     inputSchema: obj({ years: { type: "integer" }, confirmed: { type: "boolean" } }),
