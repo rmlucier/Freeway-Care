@@ -7,6 +7,16 @@ const KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { max: 2, prepare: false });
 
 Deno.serve(makeInviteHandler(sql, {
+  async downloadUrl() {
+    // A 7-day link to the latest signed APK (private bucket). After the first install the app updates itself.
+    const r = await fetch(`${URL_}/storage/v1/object/sign/app-releases/app.apk`, {
+      method: "POST", headers: { authorization: `Bearer ${KEY}`, apikey: KEY, "content-type": "application/json" },
+      body: JSON.stringify({ expiresIn: 7 * 24 * 3600 }),
+    });
+    if (!r.ok) return null;
+    const j = await r.json();
+    return j.signedURL ? `${URL_}/storage/v1${j.signedURL}` : null;
+  },
   async callerId(token) {
     const r = await fetch(`${URL_}/auth/v1/user`, { headers: { authorization: `Bearer ${token}`, apikey: KEY } });
     if (!r.ok) return null;

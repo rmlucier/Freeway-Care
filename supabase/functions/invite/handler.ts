@@ -8,6 +8,8 @@ export type AuthDeps = {
   callerId(token: string): Promise<string | null>;
   /** Create a confirmed email+password account. Returns its id, or "exists" if the email is taken. */
   createUser(email: string, password: string): Promise<string | "exists">;
+  /** A short-lived download link for the app, if one is published. */
+  downloadUrl?(): Promise<string | null>;
 };
 
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
@@ -57,6 +59,7 @@ export function makeInviteHandler(sql: Sql, auth: AuthDeps) {
       return json({ error: "already_has_account" }, 409);
     }
     const [f] = await sql`select finish_invite(${inviteId}, ${uid}) as f`;
-    return json({ ok: true, phone: f.f.phone, code, text: inviteText(name, code, email, f.f.download_url) });
+    const url = f.f.download_url ?? (await auth.downloadUrl?.().catch(() => null)) ?? null;
+    return json({ ok: true, phone: f.f.phone, code, text: inviteText(name, code, email, url) });
   };
 }
