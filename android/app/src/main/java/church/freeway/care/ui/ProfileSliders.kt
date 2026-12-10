@@ -42,7 +42,8 @@ import kotlin.math.roundToInt
 /** Least → most, so every slider reads left = further out, right = further in. */
 val ATTEND_STEPS = listOf("rarely" to "Not in a year+", "holidays" to "Holidays only", "few_months" to "Every few months",
     "monthly" to "Monthly", "often" to "2–3× a month", "weekly" to "Weekly")
-private val RING_STEPS = listOf("fringe", "connected", "core")
+/** Nine stops, three per ring: the ring is the zone, the stop is where in it. */
+private val RING_STOPS = listOf("Fringe −", "Fringe", "Fringe +", "Connected −", "Connected", "Connected +", "Core −", "Core", "Core +")
 private val PATH_STEPS = listOf("guest" to "Guest", "connect" to "Connect", "cultivate" to "Cultivate", "contribute" to "Contribute", "lead" to "Lead")
 private val REASONS = listOf("Pastor's read", "Recent conversation", "Life change", "Stepped up", "Stepped back")
 
@@ -60,10 +61,12 @@ fun ProfileSliders(personId: String, attend: String?, path: String?) {
     val levels = remember { CareLevelRepo(ctx) }
     val scope = rememberCoroutineScope()
     var ring by remember { mutableStateOf<Ring?>(null) }
+    var ringPos by remember { mutableStateOf<Int?>(null) }
     var care by remember { mutableStateOf<CareLevel?>(null) }
     var reload by remember { mutableIntStateOf(0) }
     LaunchedEffect(personId, reload) {
         ring = runCatching { rings.list().firstOrNull { it.personId == personId } }.getOrNull()
+        ringPos = runCatching { rings.position(personId) }.getOrNull()
         care = runCatching { levels.list().firstOrNull { it.personId == personId } }.getOrNull()
     }
     // Which override just changed, so its reason chips can show: "ring" | "care" | null
@@ -72,19 +75,18 @@ fun ProfileSliders(personId: String, attend: String?, path: String?) {
 
     Column(Modifier.fillMaxWidth().padding(top = Space.s), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
         ring?.let { r ->
-            val idx = RING_STEPS.indexOf(r.ring)
-            StepSlider("Connectedness", RING_STEPS.map { Rings.label(it) }, if (idx < 0) null else idx,
+            StepSlider("Connectedness", RING_STOPS, ringPos?.minus(1),
                 emptyLabel = if (r.ring == "new") "New (first 6 weeks)" else null,
                 color = Color(Rings.color(r.ring)), pinned = r.overridden,
                 why = r.reasons.take(2).joinToString(" · "),
                 onReset = { scope.launch { runCatching { rings.override(personId, null, "Reset to auto") }; reasonFor = null; reload++ } }) { i ->
                 scope.launch {
-                    runCatching { rings.override(personId, RING_STEPS[i], REASONS[0]) }
-                    reasonFor = "ring"; reasonValue = RING_STEPS[i]; reload++
+                    runCatching { rings.setPosition(personId, i + 1, REASONS[0]) }
+                    reasonFor = "ring"; reasonValue = i + 1; reload++
                 }
             }
             ReasonChips(reasonFor == "ring") { why ->
-                scope.launch { runCatching { rings.override(personId, reasonValue as String, why) }; reasonFor = null; reload++ }
+                scope.launch { runCatching { rings.setPosition(personId, reasonValue as Int, why) }; reasonFor = null; reload++ }
             }
         }
         care?.let { c ->

@@ -720,6 +720,7 @@ Claude never writes vibe checks. A vibe is a human tap.
 3. **People** — search, filter chips (mine / waiting / overdue / guests / by group). No counts or scores shown.
 4. **Person**
    - Header: photo, name, household, phone buttons, path stage + next step.
+   - **Where they're at** (under name + photo, foldable): sliders for Connectedness ring (9 stops, three per ring: Fringe −/Fringe/Fringe +, Connected −/Connected/Connected +, Core −/Core/Core +; the ring is still the rating, the stop is stored as `connectedness.override_position`), Care Level (1–10), how often they come, and path stage. Drag by feel, saves on release. A ring/Care Level slide is a pastor override: default reason "Pastor's read" plus one-tap reason chips, "Reset to auto", audit-logged. Still only the two ratings (§8b, §8c).
    - **Timeline** (default tab): everything in date order.
    - **About**: Family · Work · Goals · Dreams · Bible · Gifts · Interests · Groups · Connections.
    - **Care** (behind the app lock, §6; its own biometric tap in *Immediately* mode): Prayer · Pressure points · Private notes · Share toggles.

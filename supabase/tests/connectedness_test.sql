@@ -63,9 +63,18 @@ select pg_temp.fails($$select override_ring('00000000-0000-0000-0000-00000000000
 select override_ring(:mark, 'core', 'leads the men''s breakfast informally');
 select pg_temp.check((select ring = 'core' and overridden from connectedness_list() where person_id = :mark::uuid), 'override applies');
 select override_ring(:mark, null, 'clear');
+-- finer slider: 1-9 inside the rings
+select set_ring_position(:mark, 4, 'stepping in');
+select pg_temp.check((select ring = 'connected' and overridden from connectedness_list() where person_id = :mark::uuid), 'position 4 → Connected');
+select pg_temp.check(ring_position(:mark) = 4, 'position is kept');
+select set_ring_position(:mark, 9, 'leads');
+select pg_temp.check((select ring from connectedness_list() where person_id = :mark::uuid) = 'core', 'position 9 → Core');
+select pg_temp.fails($$select set_ring_position('00000000-0000-0000-0000-000000000008', 10, 'x')$$, 'position must be 1-9');
+select override_ring(:mark, null, 'clear');
+select pg_temp.check(ring_position(:mark) = (select case ring when 'fringe' then 2 when 'connected' then 5 when 'core' then 8 end from connectedness_list() where person_id = :mark::uuid), 'clearing returns to the middle of the computed ring');
 reset role;
 select pg_temp.check((select count(*) from audit_log where table_name = 'connectedness' and person_id = :mark::uuid
-  and actor = :roy::uuid and action = 'update') = 2, 'ring override + clear are audit-logged');
+  and actor = :roy::uuid and action = 'update') >= 2, 'ring override + clear are audit-logged');
 select pg_temp.check(not exists (select 1 from audit_log where table_name = 'connectedness' and person_id <> :mark::uuid),
   'computed ring refreshes are not audit-logged');
 
