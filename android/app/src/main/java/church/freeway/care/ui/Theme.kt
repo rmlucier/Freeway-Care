@@ -35,47 +35,112 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.painterResource
+import church.freeway.care.R
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
-// Warm, calm palette: slate teal + clay, on paper-white. Every surface role is set so nothing falls back to Material's purple.
+// FWC brand guide (Feb 2023): deep green #004945, teal #027975, gold #B78A2D, black #191919, gray #4D4D4D, off-white #F4F4F4.
+// Dark-mode tints and container/surface steps are derived (the guide has no dark mode). Every text pair is ≥ 4.5:1.
+// Gold is an accent only: never small text on light surfaces.
 private val Light = lightColorScheme(
-    primary = Color(0xFF2E5E6E), onPrimary = Color.White, primaryContainer = Color(0xFFCDE6EE), onPrimaryContainer = Color(0xFF0B2A33),
-    secondary = Color(0xFF9A5B2E), onSecondary = Color.White, secondaryContainer = Color(0xFFFBE2CF), onSecondaryContainer = Color(0xFF35190A),
-    tertiary = Color(0xFF4F6B45), onTertiary = Color.White, tertiaryContainer = Color(0xFFD5EBCB), onTertiaryContainer = Color(0xFF13240E),
-    background = Color(0xFFFBF9F6), onBackground = Color(0xFF1C1B1A), surface = Color(0xFFFBF9F6), onSurface = Color(0xFF1C1B1A),
-    surfaceVariant = Color(0xFFE7E3DC), onSurfaceVariant = Color(0xFF4A4740), surfaceTint = Color(0xFF2E5E6E),
-    inverseSurface = Color(0xFF31302D), inverseOnSurface = Color(0xFFF4F0EA), inversePrimary = Color(0xFF9BCBDB),
-    outline = Color(0xFF7B776F), outlineVariant = Color(0xFFD2CDC4),
-    surfaceBright = Color(0xFFFBF9F6), surfaceDim = Color(0xFFDCD8D1), surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color(0xFFF6F3EE), surfaceContainer = Color(0xFFF1EDE7), surfaceContainerHigh = Color(0xFFEBE7E0),
-    surfaceContainerHighest = Color(0xFFE5E1DA),
+    primary = Color(0xFF004945),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFCFE6E4),
+    onPrimaryContainer = Color(0xFF004945),
+    secondary = Color(0xFF027975),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFD3ECEA),
+    onSecondaryContainer = Color(0xFF00302D),
+    tertiary = Color(0xFFB78A2D),
+    onTertiary = Color(0xFF191919),
+    tertiaryContainer = Color(0xFFF3E3C2),
+    onTertiaryContainer = Color(0xFF191919),
+    background = Color(0xFFF4F4F4),
+    onBackground = Color(0xFF191919),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF191919),
+    surfaceVariant = Color(0xFFE3E3E3),
+    onSurfaceVariant = Color(0xFF4D4D4D),
+    surfaceTint = Color(0xFF004945),
+    inverseSurface = Color(0xFF2E2E2E),
+    inverseOnSurface = Color(0xFFF4F4F4),
+    inversePrimary = Color(0xFF6CC5BF),
+    outline = Color(0xFF7A7A7A),
+    outlineVariant = Color(0xFFD0D0D0),
+    surfaceBright = Color(0xFFFFFFFF),
+    surfaceDim = Color(0xFFDADADA),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFFAFAFA),
+    surfaceContainer = Color(0xFFEFEFEF),
+    surfaceContainerHigh = Color(0xFFE9E9E9),
+    surfaceContainerHighest = Color(0xFFE3E3E3),
 )
 
 private val Dark = darkColorScheme(
-    primary = Color(0xFF9BCBDB), onPrimary = Color(0xFF003541), primaryContainer = Color(0xFF154655), onPrimaryContainer = Color(0xFFCDE6EE),
-    secondary = Color(0xFFF0BD93), onSecondary = Color(0xFF512A0A), secondaryContainer = Color(0xFF6E3F19), onSecondaryContainer = Color(0xFFFBE2CF),
-    tertiary = Color(0xFFB9CFAF), onTertiary = Color(0xFF263520), tertiaryContainer = Color(0xFF384B31), onTertiaryContainer = Color(0xFFD5EBCB),
-    background = Color(0xFF141312), onBackground = Color(0xFFE6E2DC), surface = Color(0xFF141312), onSurface = Color(0xFFE6E2DC),
-    surfaceVariant = Color(0xFF4A4740), onSurfaceVariant = Color(0xFFCDC8BF), surfaceTint = Color(0xFF9BCBDB),
-    inverseSurface = Color(0xFFE6E2DC), inverseOnSurface = Color(0xFF31302D), inversePrimary = Color(0xFF2E5E6E),
-    outline = Color(0xFF969189), outlineVariant = Color(0xFF4A4740),
-    surfaceBright = Color(0xFF3A3936), surfaceDim = Color(0xFF141312), surfaceContainerLowest = Color(0xFF0F0E0D),
-    surfaceContainerLow = Color(0xFF1C1B19), surfaceContainer = Color(0xFF201F1D), surfaceContainerHigh = Color(0xFF2B2A27),
-    surfaceContainerHighest = Color(0xFF363431),
+    primary = Color(0xFF6CC5BF),
+    onPrimary = Color(0xFF00302D),
+    primaryContainer = Color(0xFF004945),
+    onPrimaryContainer = Color(0xFFF4F4F4),
+    secondary = Color(0xFF8CCFCA),
+    onSecondary = Color(0xFF00302D),
+    secondaryContainer = Color(0xFF0F4F4B),
+    onSecondaryContainer = Color(0xFFD3ECEA),
+    tertiary = Color(0xFFDDB563),
+    onTertiary = Color(0xFF191919),
+    tertiaryContainer = Color(0xFF5A4410),
+    onTertiaryContainer = Color(0xFFF6E3B8),
+    background = Color(0xFF191919),
+    onBackground = Color(0xFFF4F4F4),
+    surface = Color(0xFF232323),
+    onSurface = Color(0xFFF4F4F4),
+    surfaceVariant = Color(0xFF383838),
+    onSurfaceVariant = Color(0xFFC4C4C4),
+    surfaceTint = Color(0xFF6CC5BF),
+    inverseSurface = Color(0xFFE6E6E6),
+    inverseOnSurface = Color(0xFF2E2E2E),
+    inversePrimary = Color(0xFF004945),
+    outline = Color(0xFF8E8E8E),
+    outlineVariant = Color(0xFF444444),
+    surfaceBright = Color(0xFF3A3A3A),
+    surfaceDim = Color(0xFF191919),
+    surfaceContainerLowest = Color(0xFF141414),
+    surfaceContainerLow = Color(0xFF1F1F1F),
+    surfaceContainer = Color(0xFF232323),
+    surfaceContainerHigh = Color(0xFF2D2D2D),
+    surfaceContainerHighest = Color(0xFF383838),
 )
 
-private val BaseType = Typography()
-private val AppType = BaseType.copy(
-    headlineMedium = BaseType.headlineMedium.copy(fontWeight = FontWeight.SemiBold),
-    headlineSmall = BaseType.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-    titleLarge = BaseType.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-    titleMedium = BaseType.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-    titleSmall = BaseType.titleSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.4.sp),
+// Brand type is Usual (commercial, no app license); Nunito Sans (SIL OFL) is the agreed stand-in.
+private val Nunito = FontFamily(
+    Font(R.font.nunito_sans_light, FontWeight.Light), Font(R.font.nunito_sans_regular, FontWeight.Normal),
+    Font(R.font.nunito_sans_semibold, FontWeight.SemiBold), Font(R.font.nunito_sans_bold, FontWeight.Bold),
+    Font(R.font.nunito_sans_extrabold, FontWeight.ExtraBold),
 )
+private val BaseType = Typography()
+private fun TextStyle.brand(w: FontWeight) = copy(fontFamily = Nunito, fontWeight = w)
+private val AppType = Typography(
+    displayLarge = BaseType.displayLarge.brand(FontWeight.ExtraBold), displayMedium = BaseType.displayMedium.brand(FontWeight.ExtraBold),
+    displaySmall = BaseType.displaySmall.brand(FontWeight.ExtraBold), headlineLarge = BaseType.headlineLarge.brand(FontWeight.ExtraBold),
+    headlineMedium = BaseType.headlineMedium.brand(FontWeight.ExtraBold), headlineSmall = BaseType.headlineSmall.brand(FontWeight.ExtraBold),
+    titleLarge = BaseType.titleLarge.brand(FontWeight.Bold), titleMedium = BaseType.titleMedium.brand(FontWeight.Bold),
+    titleSmall = BaseType.titleSmall.brand(FontWeight.Bold).copy(letterSpacing = 0.4.sp),
+    bodyLarge = BaseType.bodyLarge.brand(FontWeight.Normal), bodyMedium = BaseType.bodyMedium.brand(FontWeight.Normal),
+    bodySmall = BaseType.bodySmall.brand(FontWeight.Normal), labelLarge = BaseType.labelLarge.brand(FontWeight.SemiBold),
+    labelMedium = BaseType.labelMedium.brand(FontWeight.SemiBold), labelSmall = BaseType.labelSmall.brand(FontWeight.SemiBold),
+)
+
+/** The stacked Freeway Church logo, tinted to the text colour (black on light, off-white on dark). */
+@Composable
+fun ChurchLogo(modifier: Modifier = Modifier) = androidx.compose.foundation.Image(
+    painterResource(R.drawable.ic_freeway_church_stack), contentDescription = "Freeway Church",
+    colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(MaterialTheme.colorScheme.onBackground), modifier = modifier)
 
 private val AppShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp), small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(16.dp),

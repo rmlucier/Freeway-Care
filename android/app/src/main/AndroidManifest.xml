@@ -20,6 +20,8 @@
         android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:label="Freeway Care"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.FreewayCare">
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files"
