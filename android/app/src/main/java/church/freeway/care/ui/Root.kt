@@ -27,8 +27,6 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -295,12 +293,11 @@ fun HomeScreen() {
         if (role == null) Centered { CircularProgressIndicator() } else
         androidx.compose.animation.SharedTransitionLayout(Modifier.fillMaxSize()) { CompositionLocalProvider(LocalSharedScope provides this) {
         androidx.navigation.compose.NavHost(nav, startDestination = if (leader) "lpeople" else if (family) "ftoday" else if (staff) "levels" else "today", modifier = Modifier.padding(pad),
-            // Quick fade-through with a small lift; tabs just cross-fade. Nothing when the phone's animations are off.
-            enterTransition = { if (reduce) EnterTransition.None else if (isTab(initialState, targetState)) fadeIn(tween(Motion.SHORT))
-                else fadeIn(tween(Motion.MEDIUM, delayMillis = 40)) + slideInVertically(tween(Motion.MEDIUM)) { it / 24 } },
-            exitTransition = { if (reduce) ExitTransition.None else fadeOut(tween(Motion.SHORT)) },
-            popEnterTransition = { if (reduce) EnterTransition.None else fadeIn(tween(Motion.MEDIUM)) },
-            popExitTransition = { if (reduce) ExitTransition.None else fadeOut(tween(Motion.SHORT)) + slideOutVertically(tween(Motion.MEDIUM)) { it / 24 } }) {
+            // Snappy (Roy): tabs switch instantly; opening/closing a screen is a 120 ms fade. Nothing with animations off.
+            enterTransition = { if (reduce || isTab(initialState, targetState)) EnterTransition.None else fadeIn(tween(Motion.NAV)) },
+            exitTransition = { if (reduce || isTab(initialState, targetState)) ExitTransition.None else fadeOut(tween(Motion.NAV)) },
+            popEnterTransition = { if (reduce || isTab(initialState, targetState)) EnterTransition.None else fadeIn(tween(Motion.NAV)) },
+            popExitTransition = { if (reduce || isTab(initialState, targetState)) ExitTransition.None else fadeOut(tween(Motion.NAV)) }) {
             composable("today") { ProvideNavScope(this) { TodayScreen(onOpenPerson = { nav.navigate("person/$it") }, onNote = { nav.navigate("note?source=app&person=$it") },
                 onSummary = { nav.navigate("summary") }, onEvents = { nav.navigate("events") },
                 onCareTasks = { nav.navigate("caretasks") }) } }

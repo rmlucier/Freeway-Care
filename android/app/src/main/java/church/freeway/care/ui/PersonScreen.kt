@@ -102,13 +102,11 @@ fun PersonScreen(id: String, onNote: (String) -> Unit, onOpenPerson: (String) ->
         TabRow(selectedTabIndex = tab) {
             TABS.forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) }) }
         }
-        androidx.compose.animation.Crossfade(tab, animationSpec = androidx.compose.animation.core.tween(Motion.SHORT), label = "personTab") { t ->
-            when (t) {
-                0 -> TimelineTab(repo, id, timelineKey)
-                1 -> AboutTab(repo, id)
-                2 -> CareTab(repo, id)
-                else -> PromisesTab(repo, id)
-            }
+        when (tab) {
+            0 -> TimelineTab(repo, id, timelineKey)
+            1 -> AboutTab(repo, id)
+            2 -> CareTab(repo, id)
+            else -> PromisesTab(repo, id)
         }
     }
 }

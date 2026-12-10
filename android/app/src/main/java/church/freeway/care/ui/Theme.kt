@@ -86,7 +86,8 @@ private val AppShapes = Shapes(
 object Space { val xs = 4.dp; val s = 8.dp; val m = 12.dp; val l = 16.dp; val xl = 24.dp }
 
 /** All motion stays at or under 300 ms. */
-object Motion { const val SHORT = 180; const val MEDIUM = 240; const val LONG = 300 }
+/** NAV = moving between screens, kept snappy. In-screen touches stay at or under 300 ms. */
+object Motion { const val NAV = 120; const val SHORT = 180; const val MEDIUM = 240; const val LONG = 300 }
 
 /** True when the phone's "Remove animations" (animator duration scale 0) is on. Custom delays and shared elements check it. */
 val LocalReduceMotion = compositionLocalOf { false }
@@ -119,7 +120,7 @@ fun Modifier.shared(key: String): Modifier {
     val v = LocalNavScope.current ?: return this
     if (LocalReduceMotion.current) return this
     val state = s.rememberSharedContentState(key)
-    return with(s) { this@shared.sharedBounds(state, v, boundsTransform = BoundsTransform { _, _ -> tween(Motion.LONG, easing = FastOutSlowInEasing) }) }
+    return with(s) { this@shared.sharedBounds(state, v, boundsTransform = BoundsTransform { _, _ -> tween(Motion.NAV, easing = FastOutSlowInEasing) }) }
 }
 
 /**
