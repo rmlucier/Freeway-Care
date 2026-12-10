@@ -45,7 +45,10 @@ Eject the USB and return it to the safe. The health check flags a restore test o
 Connectors: Freeway Care (a token for each pastor's task) and Block Scheduling. Folder: `Backups/` only.
 
 **6:00 daily picks (one task per pastor)**
-> Use Freeway Care. Call get_voice_profile, then get_today. For each person in today's picks, write one opener in my voice (check_draft until it passes) and save them with set_daily_picks. Then list_unfiled_notes and propose how to file each one, but don't save anything. Put today's 3 names on my Block Scheduling board.
+> Use Freeway Care. Call get_voice_profile, then get_today. For each person in today's picks, call event_angle; if it returns an event, the opener can be a personal invite to it (a question, not a flyer) and log_event_invite once I've sent it. Write one opener per person in my voice (check_draft until it passes) and save them with set_daily_picks. Then call event_followups and list anyone I should check on after an event. Then list_unfiled_notes and propose how to file each one, but don't save anything. Put today's 3 names on my Block Scheduling board.
+
+**Every 6 hours: church calendar (Roy's task only)**
+> Use Freeway Care. Call sync_calendar. For each untagged event, tag_event with the audience and kind it's clearly for (ask me only if it's unclear). Say nothing unless something needs me.
 
 **7:15 backup check**
 > Read Backups/freeway-care/status/health.txt. If it doesn't start with OK, tell me exactly what it says and what to do. If it's OK, say nothing.
