@@ -20,7 +20,7 @@ import java.util.UUID
 fun JsonObject.s(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content
 fun JsonObject.b(key: String): Boolean = s(key) == "true"
 
-data class TimelineItem(val at: String, val kind: String, val text: String)
+data class TimelineItem(val at: String, val kind: String, val text: String, val contactId: String? = null, val mine: Boolean = false)
 
 /** Online reads/writes. Everything runs as the signed-in pastor, so RLS decides what comes back. */
 class Repo(private val context: Context) {
@@ -58,7 +58,8 @@ class Repo(private val context: Context) {
             sb.from("contact_events").select { filter { eq("person_id", id) }; order("occurred_at", Order.DESCENDING); limit(100) }
                 .decodeList<JsonObject>().forEach {
                     val dir = if (it.s("direction") == "in") "from them" else "you"
-                    items += TimelineItem(it.s("occurred_at") ?: "", "contact", "${it.s("channel")} · $dir")
+                    items += TimelineItem(it.s("occurred_at") ?: "", "contact", "${it.s("channel")?.replace('_', ' ')} · $dir",
+                        contactId = it.s("id"), mine = it.s("pastor_id") == myId)
                 }
         }
         runCatching {
@@ -180,12 +181,28 @@ class Repo(private val context: Context) {
 
     // ── offline-first writes: queue locally, push on next sync ──
     /** Try to log right away (so Today updates); if offline, queue it for the next sync. */
-    suspend fun logContact(personId: String, channel: String, direction: String, source: String) {
+    /** Returns the log's id so a mistaken tap can be undone. */
+    suspend fun logContact(personId: String, channel: String, direction: String, source: String): String {
         val e = PendingContactEntity(UUID.randomUUID().toString(), personId, channel, direction, OffsetDateTime.now().toString(), source)
         val sent = runCatching {
             sb.from("contact_events").upsert(listOf(church.freeway.care.sync.ContactEventRow.from(e))) { ignoreDuplicates = true }
         }.isSuccess
         if (!sent) { app.db.pendingContacts().add(e); SyncScheduler.syncNow(context) }
+        return e.localId
+    }
+
+    /** Remove one of my contact logs (audited on the server). Also drops it if it hasn't synced yet. */
+    suspend fun removeContact(id: String) {
+        app.db.pendingContacts().remove(listOf(id))
+        sb.postgrest.rpc("remove_contact", buildJsonObject { put("p_id", id) })
+    }
+
+    suspend fun editContactChannel(id: String, channel: String) {
+        sb.postgrest.rpc("edit_contact", buildJsonObject { put("p_id", id); put("p_channel", channel) })
+    }
+
+    suspend fun setAttendPattern(personId: String, pattern: String?) {
+        sb.postgrest.rpc("set_attend_pattern", buildJsonObject { put("p_person", personId); put("p_pattern", pattern) })
     }
 
     suspend fun addNote(personId: String, body: String, source: String) {

@@ -361,7 +361,7 @@ Default `rhythm_days` (overridable per person):
 - Prayer check-back due
 - Life event in the last 14 days with no contact since
 - Birthday or anniversary (theirs, spouse's, kids') today or tomorrow
-- 3+ missed Sundays in a row (if attendance is tracked)
+- 3+ missed Sundays in a row (only where PCO check-ins track it; there is no manual Sunday marking)
 - Anniversary of a death in the family (from `relationships.deceased_on`)
 
 ---
@@ -635,7 +635,7 @@ A **second, separate** rating from Care Level. Care Level answers *"what does th
 **Inputs (each scored Fringe 0 · Connected 1 · Core 2)**
 | Input | Fringe | Connected | Core | Source |
 |---|---|---|---|---|
-| Sunday attendance, last 12 weeks | ≤3 | 4–7 | ≥8 | `attendance` (PCO Check-Ins/Services) |
+| How often they come | Every few months / holidays / not in a year+ | Monthly | Weekly or 2–3× a month | Set on the profile by pastors from what they know (Roy, 2026-12-10: nobody marks attendance each Sunday). If not set: PCO kid check-ins, last 12 Sundays (≤3 / 4–7 / ≥8). |
 | Groups and serving | neither | one | both, or leads one | `group_members`, `groups.kind` |
 | Events, last 90 days (non-Sunday) | 0 | 1 | ≥2 | event attendance/registrations (§10a) |
 | Staff vibe | latest median vibe from staff/pastors in last 90 days | | | `vibe_checks` |
@@ -651,7 +651,7 @@ Recalculated nightly on Mac 2. History kept for movement.
 - Individual vibes are visible only to the person who entered them; everyone else sees the median and how many staff weighed in ("2 staff say Connected").
 
 **Always explains itself**
-- Tap the ring → "Connected: here 6 of the last 12 Sundays · on the parking team · no events since August · 2 staff say Connected."
+- Tap the ring → "Connected: comes monthly (staff know) · on the parking team · no events since August · 2 staff say Connected."
 - Reasons use shared-tier facts only. Never prayer, pressure points, or private notes.
 
 **Override**
@@ -1464,3 +1464,8 @@ One page, approved by the board, covering:
 - [ ] Parent cue batch names the child and varies per family
 - [ ] Board snapshot contains counts only, no names
 - [ ] Edited drafts are saved to `draft_edits` and show up in the next voice-profile refresh
+
+### Change log 2026-12-10 (Roy)
+- **No manual Sunday attendance.** The "Who was here?" Sunday tab and the `mark_attended` tool are gone. Each profile has **Comes:** Weekly / 2–3× a month / Monthly / Every few months / Holidays only / Not in a year+ (`people.attend_pattern`, tool `set_attendance_pattern`). It feeds the ring and the care pool ("not in a year+" doesn't add someone to the pool). PCO kid check-ins still count when it isn't set.
+- **Contact logs can be fixed.** On a profile's timeline, swipe your own log left to remove it or right to change what it was; right after tapping Text/Call there's an Undo. Tool `undo_contact_log`. Every change and removal is in `audit_log`.
+- **Muse photos** (see §10): one optional photo per signal, private, deleted on dismiss.

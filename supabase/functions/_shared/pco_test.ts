@@ -234,7 +234,7 @@ Deno.test("a kid's check-in marks the kid and the adults in their household as p
   assertEquals((await sql`select count(*)::int as n from attendance a join people p on p.id = a.person_id where p.pco_id like 'T%'`)[0].n, 3);
 });
 
-Deno.test("connector: mark_attended, suggest_care_pool, add_to_care_pool", async () => {
+Deno.test("connector: set_attendance_pattern, suggest_care_pool, add_to_care_pool", async () => {
   await syncPco(sql, CH, creds, fake);
   await sql`update people set first_visit_on = '2019-01-01' where pco_id in ('T1','T2','T3')`;   // old records, no signal
   const tok = "fwc_" + crypto.randomUUID().replaceAll("-", "") + crypto.randomUUID().replaceAll("-", "");
@@ -250,11 +250,12 @@ Deno.test("connector: mark_attended, suggest_care_pool, add_to_care_pool", async
   const inPool = async (id: string) => (await sql`select in_care_pool(p) as v from people p where pco_id = ${id}`)[0].v;
   assertEquals(await inPool("T1"), false);
 
-  const m = JSON.parse((await call("mark_attended", { people: ["Adam Alpha", "Nobody Here"] })).text);
-  assertEquals([m.marked, m.newly_added, m.unresolved.length], [["Adam Alpha"], 1, 1]);
-  assertEquals(await inPool("T1"), true);
-  const [att] = await sql`select source, marked_by from attendance a join people p on p.id = a.person_id where p.pco_id = 'T1'`;
-  assertEquals([att.source, att.marked_by], ["pastor", ROY]);
+  const m = JSON.parse((await call("set_attendance_pattern", { person: "Adam Alpha", pattern: "monthly" })).text);
+  assertEquals(m.comes, "monthly");
+  assertEquals(await inPool("T1"), true, "staff say he comes monthly");
+  await call("set_attendance_pattern", { person: "Adam Alpha", pattern: "rarely" });
+  assertEquals(await inPool("T1"), false, "not in a year+ does not put him in the pool");
+  await call("set_attendance_pattern", { person: "Adam Alpha", pattern: "weekly" });
 
   const sug = JSON.parse((await call("suggest_care_pool", {})).text) as { name: string; reasons: string[] }[];
   const beth = sug.find((x) => x.name === "Beth Alpha");

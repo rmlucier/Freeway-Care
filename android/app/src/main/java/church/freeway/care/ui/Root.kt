@@ -162,7 +162,7 @@ fun LockScreen(onUnlock: () -> Unit) {
     }
 }
 
-private val TOP_ROUTES = listOf("today", "people", "prayer", "promises", "sunday", "levels", "rings", "ftoday", "families")
+private val TOP_ROUTES = listOf("today", "people", "prayer", "promises", "levels", "rings", "ftoday", "families")
 
 /** Set by MainActivity when the home-screen widget opens the app straight to a quick note. */
 object LaunchRequest {
@@ -214,7 +214,7 @@ fun HomeScreen() {
         topBar = { Column {
             TopAppBar(title = { Text(when {
                 route.startsWith("person") -> "Person"; route.startsWith("note") -> "Quick note"
-                route == "people" -> "People"; route == "sunday" -> "Sunday"; route == "prayer" -> "Prayer"
+                route == "people" -> "People"; route == "prayer" -> "Prayer"
                 route == "promises" -> "Promises"; route.startsWith("batch") -> "Batches"; route == "summary" -> "This week"
                 route == "setup" -> "Setup"; route == "levels" -> "Care levels"; route == "rings" -> "Rings"; route == "vibe" -> "Vibe check"; route == "network" -> "Network"; route == "events" -> "Events"; route == "caretasks" -> "Care tasks"; route.startsWith("event/") -> "Who to invite"; route == "checkin" -> "Sunday check-in"; route == "share" -> "Who was that with?"; route == "families" -> "Families"; route.startsWith("family/") -> "Family"; route == "cue" -> "Parent cue"; route == "datarequests" -> "Data requests"; route == "audit" -> "Audit log"; route == "lpeople" -> "My people"; route.startsWith("lperson/") -> "Person"; else -> "Today" }) },
                 navigationIcon = { if (nav.previousBackStackEntry != null && route !in TOP_ROUTES) TextButton(onClick = { nav.popBackStack() }) { Text("Back") } },
@@ -228,8 +228,8 @@ fun HomeScreen() {
         } },
         bottomBar = {
             NavigationBar {
-                val tabs = if (leader) listOf("lpeople" to "My people") else if (family) listOf("ftoday" to "Today", "families" to "Families") else if (staff) listOf("sunday" to "Sunday", "levels" to "Care levels", "rings" to "Rings")
-                    else listOf("today" to "Today", "people" to "People", "prayer" to "Prayer", "promises" to "Promises", "sunday" to "Sunday")
+                val tabs = if (leader) listOf("lpeople" to "My people") else if (family) listOf("ftoday" to "Today", "families" to "Families") else if (staff) listOf("levels" to "Care levels", "rings" to "Rings")
+                    else listOf("today" to "Today", "people" to "People", "prayer" to "Prayer", "promises" to "Promises")
                 tabs.forEach { (r, label) ->
                     NavigationBarItem(selected = route == r, icon = {}, label = { Text(label) }, onClick = {
                         nav.navigate(r) { popUpTo(nav.graph.startDestinationId) { saveState = true }; launchSingleTop = true; restoreState = true }
@@ -243,7 +243,7 @@ fun HomeScreen() {
         },
     ) { pad ->
         if (role == null) Centered { CircularProgressIndicator() } else
-        androidx.navigation.compose.NavHost(nav, startDestination = if (leader) "lpeople" else if (family) "ftoday" else if (staff) "sunday" else "today", modifier = Modifier.padding(pad)) {
+        androidx.navigation.compose.NavHost(nav, startDestination = if (leader) "lpeople" else if (family) "ftoday" else if (staff) "levels" else "today", modifier = Modifier.padding(pad)) {
             composable("today") { TodayScreen(onOpenPerson = { nav.navigate("person/$it") }, onNote = { nav.navigate("note?source=app&person=$it") },
                 onSummary = { nav.navigate("summary") }, onEvents = { nav.navigate("events") },
                 onCareTasks = { nav.navigate("caretasks") }) }
@@ -265,7 +265,6 @@ fun HomeScreen() {
             composable("vibe") { VibeScreen(onDone = { nav.popBackStack() }) }
             composable("levels") { CareLevelsScreen(onOpenPerson = if (staff) null else { id -> nav.navigate("person/$id") }) }
             composable("people") { PeopleScreen(onOpenPerson = { nav.navigate("person/$it") }) }
-            composable("sunday") { SundayScreen(isStaff = staff, onCheckin = { nav.navigate("checkin") }) }
             composable("prayer") { PrayerScreen(onOpenPerson = { nav.navigate("person/$it") }) }
             composable("setup") { SetupScreen(isStaff = staff || family || leader, isFamily = family, isAdmin = role == "admin",
                 onAdmin = if (role == "admin") { r -> nav.navigate(r) } else null,
