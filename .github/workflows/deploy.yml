@@ -45,11 +45,15 @@ jobs:
         run: supabase functions deploy invite --use-api --yes
       - name: Password reset email shows a code (the app has no web page for a reset link)
         if: steps.gate.outputs.go == 'true'
+        continue-on-error: true   # never block the app publish on this
         run: |
           jq -n '{mailer_subjects_recovery: "Your Freeway Care reset code",
                   mailer_templates_recovery_content: "<h2>Freeway Care</h2><p>Your code to reset your password:</p><p style=\"font-size:24px\"><b>{{ .Token }}</b></p><p>Type it in the app. If you did not ask for this, ignore this email.</p>"}' > /tmp/auth.json
-          curl -sf -X PATCH "https://api.supabase.com/v1/projects/$SUPABASE_PROJECT_REF/config/auth" \
-            -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" -d @/tmp/auth.json -o /dev/null
+          code=$(curl -s -X PATCH "https://api.supabase.com/v1/projects/$SUPABASE_PROJECT_REF/config/auth" \
+            -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" -d @/tmp/auth.json -o /tmp/auth.out -w '%{http_code}')
+          echo "HTTP $code"
+          # The success body is the whole auth config (may hold SMTP settings), so print only an error message.
+          if [ "$code" -ge 300 ]; then jq -r '.message // .error // "no message"' /tmp/auth.out 2>/dev/null || head -c 300 /tmp/auth.out; exit 1; fi
       - uses: actions/setup-java@v4
         if: steps.gate.outputs.go == 'true'
         with: { distribution: temurin, java-version: 17 }
