@@ -55,3 +55,12 @@ Connectors: Freeway Care (a token for each pastor's task) and Block Scheduling. 
 
 **Wednesday 6:00 summary (one task per pastor; Roy's also writes the church one)**
 > Use Freeway Care. Call get_summary_data and write my Wednesday summary in plain words, short sections, names only for people past their rhythm. Flag answered prayers that are OK to share. Save it with save_summary. (Roy only:) Then call get_summary_data with scope church and save a combined summary with combined=true. No prayer details, pressure points or private notes in the combined one.
+
+**1st of the month, 6:00: board snapshot (Roy's Claude)**
+> Use Freeway Care. Call board_snapshot for last month and write a one-page board summary as a doc: counts only, no names, no Care Levels. Lead with the three numbers that moved most, then the full list. Put it in the board packet folder.
+
+**December 1, 7:00: leader thank-you (Roy's Claude)**
+> Use Freeway Care. Call create_leader_thankyou, write one warm, specific thank-you per leader in my voice (who they are, one concrete thing they did this year), add_drafts to that batch, then finish_drafting. I review and send in the app.
+
+**Monday 7:00, kids/youth pastors (their own Claude): parent cue reminder**
+> Use Freeway Care. Ask me what kids learned Sunday (story, big idea, one question), call create_parent_cue, write a short varied text per family with the child's name and the question, add_parent_cue_drafts, then finish_parent_cue.

@@ -890,18 +890,20 @@ const batchTools: Tool[] = [
 const summaryTools: Tool[] = [
   {
     name: "get_summary_data",
-    description: "Data for the Wednesday summary: waiting > 24h, past rhythm (names only), answered prayers (yours, testimony-ok flagged), overdue promises, next 14 days of birthdays/anniversaries/death anniversaries, guests and their 6-week status, path stage changes, church prayer themes (categories only). scope 'church' (admin) returns one block per pastor; answered prayers stay with their author. Write the summary in plain words, then save_summary.",
+    description: "Data for the Wednesday summary: waiting > 24h, past rhythm (names only), answered prayers (yours, testimony-ok flagged), overdue promises, next 14 days of birthdays/anniversaries/death anniversaries, guests and their 6-week status, path stage changes, church prayer themes (categories only), leaders who might be carrying a lot (write 'Might be carrying a lot: …' with a suggestion: a thank-you, a week off, share the load). scope 'church' (admin) returns one block per pastor; answered prayers stay with their author. Write the summary in plain words, then save_summary.",
     inputSchema: obj({ scope: { type: "string", enum: ["me", "church"] } }),
     annotations: { readOnlyHint: true },
     run: async (tx, a, c) => {
       const intros = await tx`select person, introduce_name as introduce_to, reasons from suggest_introductions(null, 3)`;
+      const carrying = await tx`select name, roles, signals from leader_care(${(oneOf(a, "scope", ["me", "church"], false) ?? "me") === "me"}) where cardinality(signals) > 0`;
       if ((oneOf(a, "scope", ["me", "church"], false) ?? "me") === "me") return { ...(await tx`select weekly_summary_data() as d`)[0].d, introductions: intros,
-        milestones_next_14_days: await tx`select name, milestone, on_date, years from milestones_upcoming(14)` };
+        milestones_next_14_days: await tx`select name, milestone, on_date, years from milestones_upcoming(14)`,
+        leaders_might_be_carrying_a_lot: carrying };
       if (c.role !== "admin") throw new ToolError("The church-wide summary is for the admin pastor.");
       const ps = await tx`select id from pastors where church_id = my_church_id() and role in ('admin','pastor') order by name`;
       const out = [];
       for (const p of ps) out.push((await tx`select weekly_summary_data(${p.id}::uuid) as d`)[0].d);
-      return { pastors: out, introductions: intros };
+      return { pastors: out, introductions: intros, leaders_might_be_carrying_a_lot: carrying };
     },
   },
   {
@@ -1607,6 +1609,40 @@ const prayerTeamTools: Tool[] = [
 ];
 
 
+// ── Leader care (§10d.7) and the board snapshot (§10d.8) ──
+const leaderTools: Tool[] = [
+  {
+    name: "leader_care",
+    description: "Leaders (group/team leads, Pauls, care volunteers, marked leaders) with their roles, last check-in, whether due (14-day rhythm), and private burnout signals (serving every week 8+ weeks, 2+ roles, replying less). Openers are about them, not their ministry. Signals are for pastors only: never put them in a text.",
+    inputSchema: obj({ mine_only: { type: "boolean" } }), annotations: { readOnlyHint: true },
+    run: async (tx, a) => tx`select name, roles, last_contact, due, signals, opener from leader_care(${bool(a, "mine_only")})
+                             order by cardinality(signals) desc, due desc, name`,
+  },
+  {
+    name: "create_leader_thankyou",
+    description: "December leader thank-you: opens a batch named 'Leader thank-you <year>' (admin) and returns every leader with what they do. Write one warm, specific, varied thank-you per leader in the pastor's voice (thank them for who they are and one concrete thing), then add_drafts and finish_drafting. No burnout signals in any text.",
+    inputSchema: obj({}),
+    run: async (tx, _a, c) => {
+      if (c.role !== "admin") throw new ToolError("Batches are for the admin pastor.");
+      const name = `Leader thank-you ${new Date().getFullYear()}`;
+      const [b] = (await tx`select id, name, status from batches where name = ${name} and status in ('draft','review')`).length
+        ? await tx`select id, name, status from batches where name = ${name} and status in ('draft','review')`
+        : await tx`insert into batches (name, occasion) values (${name}, 'leader_thankyou') returning id, name, status`;
+      const leaders = await tx`select name, roles from leader_care(false) where phone is not null order by name`;
+      return { batch: b.name, leaders, next: "Write one thank-you per leader, then add_drafts with this batch name." };
+    },
+  },
+  {
+    name: "board_snapshot",
+    description: "Monthly board snapshot, counts only (no names, no Care Levels): people in groups/teams, with a Paul, mentorships and generations, real conversations, care tasks and meal trains, prayers answered and testimonies shared with permission, new guests and how many stayed connected 6 weeks, out of reach and the change from last month. Default: last month. Admin only. Write it up as a one-page doc for the board packet.",
+    inputSchema: obj({ month: { type: "string", description: "YYYY-MM-DD, any day in the month; default last month" } }),
+    run: async (tx, a, c) => {
+      if (c.role !== "admin") throw new ToolError("The board snapshot is for the admin pastor.");
+      return (await tx`select board_snapshot(${date(a, "month") ?? null}::date) as d`)[0].d;
+    },
+  },
+];
+
 // ── Family ministry (§10d.6): kids/youth pastors, scoped to their families. No direct texts to children. ──
 type Fam = { household_id: string; family: string; parents: { id: string; name: string; phone: string | null; do_not_text: boolean; band_label: string | null }[];
              kids: { id: string; name: string; age: number }[]; band: string | null };
@@ -1819,4 +1855,4 @@ const familyTools: Tool[] = [
   },
 ];
 
-export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools, ...careTools, ...ringTools, ...networkTools, ...eventTools, ...circleTools, ...prayerTeamTools, ...familyTools];
+export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools, ...careTools, ...ringTools, ...networkTools, ...eventTools, ...circleTools, ...prayerTeamTools, ...leaderTools, ...familyTools];

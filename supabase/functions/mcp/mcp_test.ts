@@ -436,3 +436,22 @@ Deno.test("Family ministry: kids pastor sees only family tools and their familie
     await sql`delete from pastors where id = ${KARA}`; await sql`delete from auth.users where id = ${KARA}`;
   }
 });
+
+Deno.test("Leader care, thank-you batch, board snapshot", async () => {
+  await sql`update groups set leader_person_id = '00000000-0000-0000-0000-000000000005' where id = '00000000-0000-0000-0000-0000000000e1'`;
+  try {
+    const l = await call("roy", "leader_care");
+    assert(l.data.some((x: { name: string; signals: string[] }) => x.name === "Dave Demo" && x.signals.length > 0), l.text);
+    assert((await call("roy", "get_summary_data", {})).data.leaders_might_be_carrying_a_lot.length >= 1);
+    const t = await call("roy", "create_leader_thankyou");
+    assert(!t.isError && t.data.leaders.length >= 1, t.text);
+    assert((await call("elissa", "create_leader_thankyou")).isError, "admin only");
+    const b = await call("roy", "board_snapshot", {});
+    assert(!b.isError && "people_with_a_paul" in b.data, b.text);
+    assert(!/Dave|Pete|Paula/.test(b.text), "no names on the board snapshot");
+    assert((await call("elissa", "board_snapshot", {})).isError, "admin only");
+  } finally {
+    await sql`update groups set leader_person_id = null`;
+    await sql`delete from batches where occasion = 'leader_thankyou'`; await sql`delete from board_snapshots`;
+  }
+});
