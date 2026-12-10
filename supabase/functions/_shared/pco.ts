@@ -286,7 +286,9 @@ async function allPages(url: string, creds: PcoCreds, fetchFn: FetchFn) {
 
 export async function syncGroups(sql: Sql, churchId: string, creds: PcoCreds, fetchFn: FetchFn = fetch): Promise<GroupsResult> {
   const r: GroupsResult = { groups: 0, teams: 0, memberships: 0, removed: 0, unknown_people: 0 };
-  const startedAt = new Date().toISOString();
+  // Database clock, not ours: pco_seen_at is stamped with now() there, and the two clocks can differ.
+  // Text, not Date: a JS Date would drop the microseconds.
+  const [{ started_at: startedAt }] = await sql`select clock_timestamp()::text as started_at`;
   const sources: { key: string; name: string; kind: string; members: string; isTeam: boolean }[] = [];
 
   for (const g of await allPages("https://api.planningcenteronline.com/groups/v2/groups?per_page=100", creds, fetchFn)) {
