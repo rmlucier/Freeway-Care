@@ -28,6 +28,14 @@ class PhoneMatchTest {
         assertNull(PhoneMatch.pick(listOf(p("x", "Old", "Timer", true, status = "deceased")), "me"))
     }
 
+    @Test fun sharedPhoneUsesSenderName() {
+        val charlie = p("c", "Charlie", "Demo", mine = true); val jamie = p("j", "Jamie", "Demo", mine = false)
+        assertEquals("j", PhoneMatch.pick(listOf(charlie, jamie), "me", "Jamie Demo")?.id)
+        assertEquals("j", PhoneMatch.pick(listOf(charlie, jamie), "me", "Jamie")?.id)
+        assertEquals("c", PhoneMatch.pick(listOf(charlie, jamie), "me", "Home")?.id)
+        assertEquals("c", PhoneMatch.pick(listOf(charlie, jamie), "me", "+15550100001")?.id)
+    }
+
     @Test fun byName() {
         val people = listOf(p("d", "David", "Demo", true, nick = "Dave"), p("t", "Tina", "Testcase", false))
         assertEquals("d", PhoneMatch.byName("Dave Demo", people, "me")?.id)

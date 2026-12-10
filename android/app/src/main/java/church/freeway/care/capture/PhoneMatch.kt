@@ -19,14 +19,27 @@ object PhoneMatch {
     }
 
     /**
-     * Families share phones. One match → that person. Several → only the ones assigned to me;
-     * still several (or none of mine) → nobody, rather than guess.
+     * Families share phones. One match → that person. Several → the one the sender's name points to
+     * (so a wife texting from the family phone is logged to her, not her husband); no name → the one
+     * assigned to me; still several (or none) → nobody, rather than guess.
      */
-    fun pick(matches: List<PersonEntity>, me: String?): PersonEntity? {
+    fun pick(matches: List<PersonEntity>, me: String?, name: String? = null): PersonEntity? {
         val live = matches.filter { it.status !in setOf("moved", "left", "deceased") }
         if (live.size == 1) return live[0]
+        named(name, live)?.let { return it }
         val mine = live.filter { it.assignedPastor != null && it.assignedPastor == me }
         return mine.singleOrNull()
+    }
+
+    private fun named(name: String?, people: List<PersonEntity>): PersonEntity? {
+        val n = name?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && normalize(it) == null } ?: return null
+        val full = people.filter { p ->
+            n == listOfNotNull(p.firstName, p.lastName).joinToString(" ").lowercase() ||
+                (p.nickname != null && n == listOfNotNull(p.nickname, p.lastName).joinToString(" ").lowercase())
+        }
+        if (full.size == 1) return full[0]
+        val first = n.substringBefore(' ')
+        return people.filter { it.firstName.lowercase() == first || it.nickname?.lowercase() == first }.singleOrNull()
     }
 
     /** Name from a notification ("Dave Demo", "Dave") against the people list; exact, case-insensitive. */

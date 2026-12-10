@@ -19,9 +19,9 @@ import java.util.UUID
 object Capture {
     fun granted(ctx: Context, perm: String) = ContextCompat.checkSelfPermission(ctx, perm) == PackageManager.PERMISSION_GRANTED
 
-    suspend fun personForPhone(ctx: Context, phone: String): PersonEntity? {
+    suspend fun personForPhone(ctx: Context, phone: String, name: String? = null): PersonEntity? {
         val app = ctx.app
-        return PhoneMatch.pick(app.db.people().byPhone(phone), app.supabase.auth.currentUserOrNull()?.id)
+        return PhoneMatch.pick(app.db.people().byPhone(phone), app.supabase.auth.currentUserOrNull()?.id, name)
     }
 
     /** Sender label from a notification: a number, a contact name (→ its numbers), or a name in the people list. */
@@ -29,7 +29,7 @@ object Capture {
         PhoneMatch.normalize(label)?.let { return personForPhone(ctx, it) }
         if (granted(ctx, Manifest.permission.READ_CONTACTS)) {
             val phones = contactPhones(ctx, label)
-            val hits = phones.mapNotNull { personForPhone(ctx, it) }.distinctBy { it.id }
+            val hits = phones.mapNotNull { personForPhone(ctx, it, label) }.distinctBy { it.id }
             if (hits.size == 1) return hits[0]
         }
         val app = ctx.app
