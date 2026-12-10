@@ -74,11 +74,15 @@ fun PersonScreen(id: String, onNote: (String) -> Unit, onOpenPerson: (String) ->
                     }
                 }
             }
+            // Where they're at: drag by feel, saves on release. Tap the heading to fold it away (remembered).
+            var slidersOpen by rememberSaveable { mutableStateOf(true) }
+            TextButton(onClick = { slidersOpen = !slidersOpen }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+                Text(if (slidersOpen) "Where they're at ▾" else "Where they're at ▸", style = MaterialTheme.typography.titleSmall)
+            }
+            androidx.compose.animation.AnimatedVisibility(slidersOpen) { ProfileSliders(id, p.s("attend_pattern"), p.s("path_stage")) }
             if (p.s("needs_care") == "true") Text("Needs care", color = MaterialTheme.colorScheme.error)
             DataRequestButton(id)
-            PersonCareLevel(id, isPastor = true, onOpenPerson = onOpenPerson)
-            PersonRing(id, isPastor = true)
-            AttendPicker(repo, id, p.s("attend_pattern"))
+            PersonCareLevel(id, isPastor = true, onOpenPerson = onOpenPerson, showBadge = false)
             LastMetRow(id, onNote = onNote)
             Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (phone != null && p.s("do_not_text") != "true") Button(onClick = {
@@ -148,30 +152,6 @@ private fun TimelineTab(repo: Repo, id: String, reloadKey: Int) {
                 }
             } },
             confirmButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } })
-    }
-}
-
-private val ATTEND = listOf("weekly" to "Weekly", "often" to "2–3× a month", "monthly" to "Monthly",
-    "few_months" to "Every few months", "holidays" to "Holidays only", "rarely" to "Not in a year+")
-
-/** How often they come, from what the pastor knows. Feeds their ring. Nobody marks attendance each Sunday. */
-@Composable
-private fun AttendPicker(repo: Repo, id: String, initial: String?) {
-    val scope = rememberCoroutineScope()
-    var value by remember(id) { mutableStateOf(initial) }
-    var open by remember { mutableStateOf(false) }
-    Box {
-        TextButton(onClick = { open = true }) {
-            Text("Comes: " + (ATTEND.firstOrNull { it.first == value }?.second ?: "not set"))
-        }
-        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            (ATTEND + (null to "Not sure (clear)")).forEach { (k, label) ->
-                androidx.compose.material3.DropdownMenuItem(text = { Text(label) }, onClick = {
-                    open = false
-                    scope.launch { runCatching { repo.setAttendPattern(id, k) }.onSuccess { value = k } }
-                })
-            }
-        }
     }
 }
 

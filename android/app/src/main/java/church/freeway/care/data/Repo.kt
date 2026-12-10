@@ -201,6 +201,11 @@ class Repo(private val context: Context) {
         sb.postgrest.rpc("edit_contact", buildJsonObject { put("p_id", id); put("p_channel", channel) })
     }
 
+    /** Path stage is a plain fact on people (RLS: pastoral only); the people audit trigger and path_stage_changes log it. */
+    suspend fun setPathStage(personId: String, stage: String?) {
+        sb.from("people").update(buildJsonObject { put("path_stage", stage) }) { filter { eq("id", personId) } }
+    }
+
     suspend fun setAttendPattern(personId: String, pattern: String?) {
         sb.postgrest.rpc("set_attend_pattern", buildJsonObject { put("p_person", personId); put("p_pattern", pattern) })
     }

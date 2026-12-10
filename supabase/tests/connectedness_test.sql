@@ -64,6 +64,10 @@ select override_ring(:mark, 'core', 'leads the men''s breakfast informally');
 select pg_temp.check((select ring = 'core' and overridden from connectedness_list() where person_id = :mark::uuid), 'override applies');
 select override_ring(:mark, null, 'clear');
 reset role;
+select pg_temp.check((select count(*) from audit_log where table_name = 'connectedness' and person_id = :mark::uuid
+  and actor = :roy::uuid and action = 'update') = 2, 'ring override + clear are audit-logged');
+select pg_temp.check(not exists (select 1 from audit_log where table_name = 'connectedness' and person_id <> :mark::uuid),
+  'computed ring refreshes are not audit-logged');
 
 -- movement: pretend Dave was Fringe 40 days ago
 insert into connectedness_history (person_id, church_id, ring, at) values (:dave, '00000000-0000-0000-0000-00000000c001', 'fringe', current_date - 40);

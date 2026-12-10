@@ -57,6 +57,8 @@ select pg_temp.check((select count(*) from care_level_list('care_now') where per
 select override_care_level(:rita, null, 'cleared');
 select pg_temp.check((select not overridden from care_level_list() where person_id = :rita::uuid), 'null clears override');
 reset role;
+select pg_temp.check((select count(*) from audit_log where table_name = 'care_levels' and person_id = :rita::uuid
+  and action = 'update') = 2, 'Care Level override + clear are audit-logged');
 
 -- no direct writes
 select pg_temp.as_user(:roy);
