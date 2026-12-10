@@ -1297,8 +1297,14 @@ const eventTools: Tool[] = [
       let created = 0, updated = 0;
       for (const e of events) {
         const [r] = await sql`
-          insert into church_events (church_id, source, source_id, title, starts_at, ends_at, all_day, location, signup_url, cancelled)
-          values (${c.churchId}, 'ical', ${e.uid}, ${e.title}, ${e.starts}, ${e.ends}, ${e.allDay}, ${e.location}, ${e.url}, false)
+          insert into church_events (church_id, source, source_id, title, starts_at, ends_at, all_day, location, signup_url, cancelled, audience, kind)
+          select ${c.churchId}, 'ical', ${e.uid}, ${e.title}, ${e.starts}, ${e.ends}, ${e.allDay}, ${e.location}, ${e.url}, false,
+                 coalesce(t.audience, '{}'), t.kind
+          from (select 1) one left join lateral (
+            select x.audience, x.kind from church_events x
+            where x.church_id = ${c.churchId} and lower(x.title) = lower(${e.title})
+              and (cardinality(x.audience) > 0 or x.kind is not null)
+            order by x.starts_at desc limit 1) t on true
           on conflict (church_id, source, source_id) do update set title = excluded.title, starts_at = excluded.starts_at,
             ends_at = excluded.ends_at, all_day = excluded.all_day, location = excluded.location,
             signup_url = coalesce(excluded.signup_url, church_events.signup_url), cancelled = false
@@ -1331,17 +1337,22 @@ const eventTools: Tool[] = [
   },
   {
     name: "tag_event",
-    description: "Admin only. Set who an event is for (audience) and what kind it is. Audience: men, women, couples, parents_kids_under_12, youth (their parents get invited), everyone, guests, serving.",
+    description: "Admin only. Set who an event is for (audience) and what kind it is. Audience: men, women, couples, parents_kids_under_12, youth (their parents get invited), everyone, guests, serving. Recurring events: by default every event with the same title is tagged too (past and future), and new ones from the calendar inherit it. Pass only_this: true to tag one date.",
     inputSchema: obj({ event: { type: "string" }, audience: { type: "array", items: { type: "string", enum: [...AUDIENCES] } },
-                       kind: { type: "string", enum: [...EVENT_KINDS] } }, ["event"]),
+                       kind: { type: "string", enum: [...EVENT_KINDS] }, only_this: { type: "boolean" } }, ["event"]),
     run: async (tx, a, c) => {
       if (c.role !== "admin") throw new ToolError("Only the admin tags events.");
       const e = await eventRef(tx, str(a, "event"));
       const aud = ((a.audience as string[] | undefined) ?? []).filter((x) => (AUDIENCES as readonly string[]).includes(x));
       const kind = oneOf(a, "kind", EVENT_KINDS, false);
-      const [r] = await tx`update church_events set audience = case when ${a.audience !== undefined} then ${aud}::text[] else audience end,
-                             kind = coalesce(${kind}, kind) where id = ${e.id} returning id, title, audience, kind`;
-      return r;
+      const all = a.only_this !== true;
+      const rows = await tx`update church_events set audience = case when ${a.audience !== undefined} then ${aud}::text[] else audience end,
+                             kind = coalesce(${kind}, kind)
+                           where id = ${e.id} or (${all} and church_id = (select church_id from church_events where id = ${e.id})
+                                                  and lower(title) = lower(${e.title}))
+                           returning id, title, audience, kind`;
+      const r = rows.find((x) => x.id === e.id) ?? rows[0];
+      return { ...r, events_tagged: rows.length };
     },
   },
   {

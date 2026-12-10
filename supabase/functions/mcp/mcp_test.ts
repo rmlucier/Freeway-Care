@@ -332,8 +332,17 @@ Deno.test("Events: feed, tag, who to invite, invites, follow-ups", async () => {
   assertEquals(s.data.untagged.length, 2);
   assertEquals((await call("roy", "sync_calendar")).data.updated, 2, "re-sync updates, no duplicates");
   assert((await call("elissa", "tag_event", { event: "Men's Breakfast", audience: ["men"] })).isError, "only admin tags");
+  await sql`insert into church_events (church_id, source, source_id, title, starts_at)
+            values ('00000000-0000-0000-0000-00000000c001', 'manual', 'mb-next', 'Men''s Breakfast', now() + interval '40 days')`;
   const t = await call("roy", "tag_event", { event: "Men's Breakfast", audience: ["men"], kind: "social" });
   assert(!t.isError, t.text);
+  assertEquals(t.data.events_tagged, 2, "recurring: every Men's Breakfast is tagged");
+  const [nx] = await sql`select audience from church_events where source_id = 'mb-next'`;
+  assertEquals(nx.audience, ["men"]);
+  await sql`delete from church_events where source = 'ical' and title = 'Men''s Breakfast'`;
+  assert(!(await call("roy", "sync_calendar")).isError);
+  const [re] = await sql`select audience, kind from church_events where source = 'ical' and title = 'Men''s Breakfast'`;
+  assertEquals([re.audience, re.kind], [["men"], "social"], "new occurrences inherit the tag");
   const w = await call("roy", "who_should_i_invite", { event: "Men's Breakfast" });
   assert(!w.isError, w.text);
   assert(w.data.people.length > 0);
