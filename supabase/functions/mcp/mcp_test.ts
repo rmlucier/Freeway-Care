@@ -9,7 +9,10 @@ import { tools } from "./tools.ts";
 const DB = Deno.env.get("LOCAL_DB_URL") ?? "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 if (!/127\.0\.0\.1|localhost/.test(DB)) throw new Error("Refusing to run tests against a non-local database");
 const sql = postgres(DB, { max: 3, onnotice: () => {} });
-const handler = makeHandler(sql);
+// Fake church calendar for sync_calendar: a men's breakfast in 5 days, Marriage Night in 9.
+const ics = (d: number, h: number) => new Date(Date.now() + d * 86400000).toISOString().slice(0, 10).replace(/-/g, "") + `T${String(h).padStart(2, "0")}0000Z`;
+const FEED = `BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:mb-1\nSUMMARY:Men's Breakfast\nDTSTART:${ics(5, 13)}\nDTEND:${ics(5, 15)}\nEND:VEVENT\nBEGIN:VEVENT\nUID:mn-1\nSUMMARY:Marriage Night\nDTSTART:${ics(9, 23)}\nURL:https://example.test/mn\nEND:VEVENT\nEND:VCALENDAR`;
+const handler = makeHandler(sql, { calFetch: async () => FEED });
 
 const ROY = "00000000-0000-0000-0000-0000000000a1";
 const ELISSA = "00000000-0000-0000-0000-0000000000a2";
@@ -317,4 +320,34 @@ Deno.test("Network: overview, out of reach, introductions, next steps", async ()
   assert(typeof n.data.suggestion === "string");
   const s = await call("roy", "get_summary_data", {});
   assert(Array.isArray(s.data.introductions), "Wednesday summary carries introductions");
+});
+
+Deno.test("Events: feed, tag, who to invite, invites, follow-ups", async () => {
+  await sql`delete from church_events`;
+  assert((await call("elissa", "set_calendar_feed", { url: "https://example.test/cal.ics" })).isError, "admin only");
+  assert(!(await call("roy", "set_calendar_feed", { url: "webcal://example.test/cal.ics" })).isError);
+  const s = await call("roy", "sync_calendar");
+  assert(!s.isError, s.text);
+  assertEquals(s.data.created, 2);
+  assertEquals(s.data.untagged.length, 2);
+  assertEquals((await call("roy", "sync_calendar")).data.updated, 2, "re-sync updates, no duplicates");
+  assert((await call("elissa", "tag_event", { event: "Men's Breakfast", audience: ["men"] })).isError, "only admin tags");
+  const t = await call("roy", "tag_event", { event: "Men's Breakfast", audience: ["men"], kind: "social" });
+  assert(!t.isError, t.text);
+  const w = await call("roy", "who_should_i_invite", { event: "Men's Breakfast" });
+  assert(!w.isError, w.text);
+  assert(w.data.people.length > 0);
+  const first = w.data.people[0].name;
+  assert(!(await call("roy", "log_event_invite", { event: "Men's Breakfast", people: [first] })).isError);
+  const w2 = await call("roy", "who_should_i_invite", { event: "Men's Breakfast" });
+  assert(!w2.data.people.some((p: { name: string }) => p.name === first), "invited this week → not again");
+  assert(!(await call("roy", "boost_event", { event: "Marriage Night", level: 2 })).isError);
+  const l = await call("roy", "list_events", { days: 14 });
+  assertEquals(l.data.length, 2);
+  assert(!(await call("elissa", "mark_event_attendance", { event: "Men's Breakfast", people: ["Pete Practice"], status: "attended" })).isError, "any pastor can mark");
+  assert(!(await call("roy", "event_followups")).isError);
+  const b = await call("roy", "create_batch_from_event", { event: "Marriage Night" });
+  assert(!b.isError, b.text);
+  assert((await call("elissa", "create_batch_from_event", { event: "Marriage Night" })).isError);
+  await sql`delete from batches`; await sql`delete from church_events`; await sql`update churches set calendar_ical_url = null`;
 });

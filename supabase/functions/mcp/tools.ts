@@ -4,11 +4,12 @@
 import type { Sql, TransactionSql } from "npm:postgres@3.4.7";
 import { checkBatchVariation, checkDraft, type Banned } from "../_shared/voice.ts";
 import { syncCheckIns, syncGroups, syncPco, type FetchFn, type PcoCreds } from "../_shared/pco.ts";
+import { parseIcal } from "../_shared/ical.ts";
 
 export class ToolError extends Error {}
 type Args = Record<string, unknown>;
 interface Caller { pastorId: string; churchId: string; name: string; role?: string }
-export interface Deps { pcoFetch?: FetchFn; pcoCreds?: PcoCreds }
+export interface Deps { pcoFetch?: FetchFn; pcoCreds?: PcoCreds; calFetch?: (url: string) => Promise<string> }
 export interface Tool {
   name: string;
   description: string;
@@ -1230,4 +1231,180 @@ const networkTools: Tool[] = [
   },
 ];
 
-export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools, ...careTools, ...ringTools, ...networkTools];
+// ── Church calendar → personal invitations (§10a). Invitations, not announcements:
+//    max one event mention per person per week; never needs_care; new guests only to low-barrier events. ──
+const AUDIENCES = ["men", "women", "couples", "parents_kids_under_12", "youth", "everyone", "guests", "serving"] as const;
+const EVENT_KINDS = ["gathering", "group", "class", "serve", "outreach", "special_service", "social"] as const;
+async function eventRef(tx: TransactionSql, ref: string | null) {
+  if (!ref) throw new ToolError(`Missing "event".`);
+  const rows = UUID.test(ref)
+    ? await tx`select id, title, starts_at from church_events where id = ${ref}`
+    : await tx`select id, title, starts_at from church_events where not cancelled and starts_at > now() - interval '7 days'
+               and lower(title) like ${"%" + ref.toLowerCase() + "%"} order by starts_at limit 5`;
+  if (!rows.length) throw new ToolError(`No event found for "${ref}". Try list_events.`);
+  if (rows.length > 1 && !UUID.test(ref)) {
+    const exact = rows.filter((r) => r.title.toLowerCase() === ref.toLowerCase());
+    if (exact.length !== 1 && new Set(rows.map((r) => r.title.toLowerCase())).size > 1) {
+      throw new ToolError(`"${ref}" matches: ${rows.map((r) => `${r.title} ${String(r.starts_at).slice(0, 16)} (${r.id})`).join("; ")}. Use the id.`);
+    }
+  }
+  return rows[0] as { id: string; title: string; starts_at: string };
+}
+const eventTools: Tool[] = [
+  {
+    name: "set_calendar_feed",
+    description: "Admin only. Save the church calendar's public iCal URL (PCO Calendar, Google Calendar or the website feed). Then call sync_calendar.",
+    inputSchema: obj({ url: { type: "string" } }, ["url"]),
+    runSystem: async (sql, a, c) => {
+      const url = str(a, "url")!.trim().replace(/^webcal:/i, "https:");
+      if (!/^https:\/\//i.test(url)) throw new ToolError("The feed must be an https:// (or webcal://) iCal URL.");
+      await sql`update churches set calendar_ical_url = ${url} where id = ${c.churchId}`;
+      return { saved: true };
+    },
+  },
+  {
+    name: "sync_calendar",
+    description: "Admin only. Pull the church calendar (next 120 days) into Freeway Care. Keeps tags, audience and boosts already set; events removed from the feed are marked cancelled. Returns new untagged events: tag each with tag_event (audience + kind) so invites go to the right people.",
+    inputSchema: obj({}),
+    runSystem: async (sql, _a, c, deps) => {
+      const [ch] = await sql`select calendar_ical_url, timezone from churches where id = ${c.churchId}`;
+      if (!ch?.calendar_ical_url) throw new ToolError("No calendar feed yet. Ask the admin for the iCal URL, then set_calendar_feed.");
+      const get = deps.calFetch ?? (async (u: string) => {
+        const r = await fetch(u, { headers: { accept: "text/calendar" } });
+        if (!r.ok) throw new ToolError(`The calendar feed answered ${r.status}.`);
+        return await r.text();
+      });
+      const text = await get(ch.calendar_ical_url);
+      if (!text.includes("BEGIN:VCALENDAR")) throw new ToolError("That URL didn't return an iCal calendar.");
+      const from = new Date(Date.now() - 7 * 86400000), to = new Date(Date.now() + 120 * 86400000);
+      const events = parseIcal(text, ch.timezone, from, to);
+      let created = 0, updated = 0;
+      for (const e of events) {
+        const [r] = await sql`
+          insert into church_events (church_id, source, source_id, title, starts_at, ends_at, all_day, location, signup_url, cancelled)
+          values (${c.churchId}, 'ical', ${e.uid}, ${e.title}, ${e.starts}, ${e.ends}, ${e.allDay}, ${e.location}, ${e.url}, false)
+          on conflict (church_id, source, source_id) do update set title = excluded.title, starts_at = excluded.starts_at,
+            ends_at = excluded.ends_at, all_day = excluded.all_day, location = excluded.location,
+            signup_url = coalesce(excluded.signup_url, church_events.signup_url), cancelled = false
+          returning (xmax = 0) as inserted`;
+        if (r.inserted) created++; else updated++;
+      }
+      const seen = events.map((e) => e.uid);
+      const gone = await sql`update church_events set cancelled = true
+        where church_id = ${c.churchId} and source = 'ical' and not cancelled and starts_at > now()
+          and not (source_id = any(${seen}::text[])) returning title`;
+      const untagged = await sql`select id, title, starts_at from church_events
+        where church_id = ${c.churchId} and not cancelled and starts_at > now() and audience = '{}' and kind is null
+        order by starts_at limit 40`;
+      return { events_in_feed: events.length, created, updated, cancelled: gone.length, untagged };
+    },
+  },
+  {
+    name: "list_events",
+    description: "Upcoming church events (default next 30 days) with audience, kind, boost, how many are registered, and how many the pastor has personally invited.",
+    inputSchema: obj({ days: { type: "integer", minimum: 1, maximum: 180 }, include_past_days: { type: "integer", minimum: 0, maximum: 30 } }),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => await tx`
+      select e.id, e.title, e.starts_at, e.location, e.audience, e.kind, e.invite_priority as boost, e.signup_url,
+             (select count(*)::int from event_registrations r where r.event_id = e.id and r.status <> 'no_show') as registered,
+             (select count(*)::int from event_invites i where i.event_id = e.id and i.pastor_id = auth.uid()) as my_invites
+      from church_events e
+      where not e.cancelled and e.starts_at between now() - make_interval(days => ${a.include_past_days ? Number(a.include_past_days) : 0})
+                                              and now() + make_interval(days => ${a.days ? Number(a.days) : 30})
+      order by e.starts_at`,
+  },
+  {
+    name: "tag_event",
+    description: "Admin only. Set who an event is for (audience) and what kind it is. Audience: men, women, couples, parents_kids_under_12, youth (their parents get invited), everyone, guests, serving.",
+    inputSchema: obj({ event: { type: "string" }, audience: { type: "array", items: { type: "string", enum: [...AUDIENCES] } },
+                       kind: { type: "string", enum: [...EVENT_KINDS] } }, ["event"]),
+    run: async (tx, a, c) => {
+      if (c.role !== "admin") throw new ToolError("Only the admin tags events.");
+      const e = await eventRef(tx, str(a, "event"));
+      const aud = ((a.audience as string[] | undefined) ?? []).filter((x) => (AUDIENCES as readonly string[]).includes(x));
+      const kind = oneOf(a, "kind", EVENT_KINDS, false);
+      const [r] = await tx`update church_events set audience = case when ${a.audience !== undefined} then ${aud}::text[] else audience end,
+                             kind = coalesce(${kind}, kind) where id = ${e.id} returning id, title, audience, kind`;
+      return r;
+    },
+  },
+  {
+    name: "boost_event",
+    description: "Admin only. Push an event into personal invites: level 1–3 (0 clears). Boosted events show up as event angles in daily picks over the 10 days before. When picking the day's 3 people, give at most 1 extra event-driven pick per pastor per day.",
+    inputSchema: obj({ event: { type: "string" }, level: { type: "integer", minimum: 0, maximum: 3 } }, ["event", "level"]),
+    run: async (tx, a, c) => {
+      if (c.role !== "admin") throw new ToolError("Only the admin boosts events.");
+      const e = await eventRef(tx, str(a, "event"));
+      const [r] = await tx`update church_events set invite_priority = ${Number(a.level)} where id = ${e.id} returning id, title, invite_priority as boost`;
+      return r;
+    },
+  },
+  {
+    name: "who_should_i_invite",
+    description: "Best-fit adults to personally invite to an event, with reasons: audience fit, next-step match, hasn't been to one. Skips anyone registered, anyone who had an event mention in the last 7 days, anyone flagged needs care, and new guests for anything but low-barrier events. mine_only=true for the pastor's own people. Then draft invites in the pastor's voice (a question, not a flyer), or create_batch_from_event for big moments.",
+    inputSchema: obj({ event: { type: "string" }, mine_only: { type: "boolean" }, limit: { type: "integer", minimum: 1, maximum: 80 } }, ["event"]),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => {
+      const e = await eventRef(tx, str(a, "event"));
+      const people = await tx`select * from who_should_i_invite(${e.id}::uuid, ${a.limit ? Number(a.limit) : 15}::int, ${bool(a, "mine_only")})`;
+      return { event: e, people };
+    },
+  },
+  {
+    name: "log_event_invite",
+    description: "Record that the pastor personally invited people to an event (so nobody gets a second event mention this week). Use after the pastor says they invited someone, or after a pick's opener was an invite.",
+    inputSchema: obj({ event: { type: "string" }, people: { type: "array", items: P }, via: { type: "string", enum: ["pick", "manual"] } }, ["event", "people"]),
+    run: async (tx, a) => {
+      const e = await eventRef(tx, str(a, "event"));
+      const { found: ps, unresolved } = await resolveMany(tx, (a.people as string[]) ?? []);
+      if (unresolved.length) throw new ToolError(unresolved.join(" "));
+      for (const p of ps) await tx`insert into event_invites (event_id, person_id, via) values (${e.id}, ${p.id}, ${oneOf(a, "via", ["pick", "manual"], false) ?? "manual"})`;
+      return { event: e.title, invited: ps.map((p) => p.name) };
+    },
+  },
+  {
+    name: "mark_event_attendance",
+    description: "Record who registered for, attended, or didn't show at an event. Attended → a 'how'd you like it?' follow-up next day; no-show → a gentle 'missed you' a few days later (event_followups).",
+    inputSchema: obj({ event: { type: "string" }, people: { type: "array", items: P }, status: { type: "string", enum: ["registered", "attended", "no_show"] } }, ["event", "people", "status"]),
+    run: async (tx, a) => {
+      const e = await eventRef(tx, str(a, "event"));
+      const st = oneOf(a, "status", ["registered", "attended", "no_show"])!;
+      const { found: ps, unresolved } = await resolveMany(tx, (a.people as string[]) ?? []);
+      if (unresolved.length) throw new ToolError(unresolved.join(" "));
+      for (const p of ps) await tx`insert into event_registrations (event_id, person_id, status) values (${e.id}, ${p.id}, ${st})
+                                  on conflict (event_id, person_id) do update set status = excluded.status`;
+      return { event: e.title, status: st, people: ps.map((p) => p.name) };
+    },
+  },
+  {
+    name: "event_followups",
+    description: "The pastor's people to follow up after an event: how_was_it (attended, next day) or missed_you (registered, didn't come, a few days later). Skips anyone already talked to since. Suggest a short opener in the pastor's voice; never guilt.",
+    inputSchema: obj({}),
+    annotations: { readOnlyHint: true },
+    run: async (tx) => await tx`select * from event_followups()`,
+  },
+  {
+    name: "event_angle",
+    description: "For one person (e.g. a daily pick): the best upcoming event (3–14 days out) that fits them and why, or nothing if they had an event mention this week or need care. Use it to make an opener an invite in the pastor's voice ('you coming saturday morning? save you a seat'), then log_event_invite.",
+    inputSchema: obj({ person: P }, ["person"]),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => {
+      const p = await person(tx, str(a, "person"));
+      return (await tx`select * from event_angle(${p.id}::uuid)`)[0] ?? { none: `No event angle for ${p.name} right now.` };
+    },
+  },
+  {
+    name: "create_batch_from_event",
+    description: "Admin only. For big moments (Christmas Eve, Easter, Marriage Night): start a batch for the event and return the best-fit people (up to 80). Then add_drafts with personal invites (varied, in each pastor's voice), then finish_drafting. Invites are logged when each draft is actually sent.",
+    inputSchema: obj({ event: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 80 } }, ["event"]),
+    run: async (tx, a, c) => {
+      if (c.role !== "admin") throw new ToolError("Batches are for the admin pastor.");
+      const e = await eventRef(tx, str(a, "event"));
+      const [b] = await tx`insert into batches (name, occasion) values (${e.title + " invites"}, ${"event:" + e.id}) returning id, name, status`;
+      const people = await tx`select * from who_should_i_invite(${e.id}::uuid, ${a.limit ? Number(a.limit) : 80}::int, false)`;
+      return { batch: b, event: e, people };
+    },
+  },
+];
+
+export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools, ...careTools, ...ringTools, ...networkTools, ...eventTools];
