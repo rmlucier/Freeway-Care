@@ -47,6 +47,10 @@ fun Context.withBiometric(title: String, onOk: () -> Unit) {
 
 /** Open Google Messages (or the default SMS app) to this person with the opener prefilled. The pastor sends it. */
 fun Context.openText(phone: String, body: String?) {
+    if (church.freeway.care.data.PracticeMode.on.value) {
+        android.widget.Toast.makeText(this, "Practice mode. Nothing is being sent.", android.widget.Toast.LENGTH_LONG).show()
+        return
+    }
     val i = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$phone"))
     if (!body.isNullOrBlank()) i.putExtra("sms_body", body)
     startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
