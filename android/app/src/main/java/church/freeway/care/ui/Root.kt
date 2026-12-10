@@ -144,7 +144,7 @@ fun HomeScreen() {
                 route.startsWith("person") -> "Person"; route.startsWith("note") -> "Quick note"
                 route == "people" -> "People"; route == "sunday" -> "Sunday"; route == "prayer" -> "Prayer"
                 route == "promises" -> "Promises"; route.startsWith("batch") -> "Batches"; route == "summary" -> "This week"
-                route == "setup" -> "Setup"; route == "levels" -> "Care levels"; route == "rings" -> "Rings"; route == "vibe" -> "Vibe check"; route == "network" -> "Network"; route == "events" -> "Events"; route.startsWith("event/") -> "Who to invite"; route == "checkin" -> "Sunday check-in"; route == "share" -> "Who was that with?"; else -> "Today" }) },
+                route == "setup" -> "Setup"; route == "levels" -> "Care levels"; route == "rings" -> "Rings"; route == "vibe" -> "Vibe check"; route == "network" -> "Network"; route == "events" -> "Events"; route == "caretasks" -> "Care tasks"; route.startsWith("event/") -> "Who to invite"; route == "checkin" -> "Sunday check-in"; route == "share" -> "Who was that with?"; else -> "Today" }) },
                 navigationIcon = { if (nav.previousBackStackEntry != null && route !in TOP_ROUTES) TextButton(onClick = { nav.popBackStack() }) { Text("Back") } },
                 actions = {
                     if (role == "admin" && !route.startsWith("batch")) TextButton(onClick = { nav.navigate("batches") }) { Text("Batches") }
@@ -171,7 +171,9 @@ fun HomeScreen() {
         if (role == null) Centered { CircularProgressIndicator() } else
         androidx.navigation.compose.NavHost(nav, startDestination = if (staff) "sunday" else "today", modifier = Modifier.padding(pad)) {
             composable("today") { TodayScreen(onOpenPerson = { nav.navigate("person/$it") }, onNote = { nav.navigate("note?source=app&person=$it") },
-                onSummary = { nav.navigate("summary") }, onEvents = { nav.navigate("events") }) }
+                onSummary = { nav.navigate("summary") }, onEvents = { nav.navigate("events") },
+                onCareTasks = { nav.navigate("caretasks") }) }
+            composable("caretasks") { CareTasksScreen() }
             composable("events") { EventsScreen(onOpenEvent = { nav.navigate("event/$it") }, onOpenPerson = { nav.navigate("person/$it") }) }
             composable("event/{id}") { e -> EventInviteScreen(e.arguments?.getString("id") ?: "", onOpenPerson = { nav.navigate("person/$it") }) }
             composable("summary") { SummaryScreen() }

@@ -1407,4 +1407,141 @@ const eventTools: Tool[] = [
   },
 ];
 
-export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools, ...careTools, ...ringTools, ...networkTools, ...eventTools];
+// ── Care for the pastor (My circle) and the church caring (care tasks). §10d.1–2 ──
+const RELATIONS = ["accountability", "mentor", "pastor_friend", "counselor", "friend", "other"] as const;
+const TASK_KINDS = ["meal_train", "hospital_visit", "ride", "moving", "yard", "card", "call", "other"] as const;
+const SKILLS = ["meals", "visits", "rides", "moving", "yard", "cards", "calls", "childcare", "repairs"] as const;
+async function circleRef(tx: TransactionSql, ref: string | null) {
+  if (!ref) throw new ToolError(`Missing "name".`);
+  const rows = UUID.test(ref) ? await tx`select id, name from my_circle where id = ${ref}`
+    : await tx`select id, name from my_circle where lower(name) like ${"%" + ref.toLowerCase() + "%"}`;
+  if (rows.length !== 1) throw new ToolError(rows.length ? `"${ref}" matches ${rows.map((r) => r.name).join(", ")}.` : `No one called "${ref}" in your circle.`);
+  return rows[0] as { id: string; name: string };
+}
+async function taskRef(tx: TransactionSql, ref: string | null) {
+  if (!ref) throw new ToolError(`Missing "task".`);
+  const rows = UUID.test(ref) ? await tx`select id, title, person_id from care_tasks where id = ${ref}`
+    : await tx`select id, title, person_id from care_tasks where status in ('open','filled') and lower(title) like ${"%" + ref.toLowerCase() + "%"}`;
+  if (rows.length !== 1) throw new ToolError(rows.length ? `"${ref}" matches several tasks: ${rows.map((r) => `${r.title} (${r.id})`).join("; ")}.` : `No open care task like "${ref}". Use list_care_tasks.`);
+  return rows[0] as { id: string; title: string; person_id: string };
+}
+const circleTools: Tool[] = [
+  {
+    name: "my_circle",
+    description: "The pastor's own private circle (accountability partner, mentors, pastor friends, counselor) and their own rhythms (date night, day off kept, retreat days), with what's due. Only this pastor can see it. Gentle, never streaks.",
+    inputSchema: obj({}),
+    annotations: { readOnlyHint: true },
+    run: async (tx) => ({
+      due: await tx`select * from my_circle_today()`,
+      circle: await tx`select id, name, relation, rhythm_days, last_contact_at from my_circle order by name`,
+      rhythms: await tx`select id, label, every_days, last_done_on from my_rhythms order by label`,
+    }),
+  },
+  {
+    name: "add_to_my_circle",
+    description: "Add someone to the pastor's private circle. Not a congregant record; never shared.",
+    inputSchema: obj({ name: { type: "string" }, relation: { type: "string", enum: [...RELATIONS] }, rhythm_days: { type: "integer", minimum: 3, maximum: 180 }, phone: { type: "string" } }, ["name"]),
+    run: async (tx, a) => (await tx`insert into my_circle (name, relation, rhythm_days, phone_e164)
+      values (${str(a, "name")}, ${oneOf(a, "relation", RELATIONS, false) ?? "friend"}, ${a.rhythm_days ? Number(a.rhythm_days) : 30}, ${str(a, "phone", false)})
+      returning id, name, relation, rhythm_days`)[0],
+  },
+  {
+    name: "log_circle_contact",
+    description: "The pastor talked with someone in their circle. asked_about_me=true if they asked how the pastor is doing (resets the 30-day prompt).",
+    inputSchema: obj({ name: { type: "string" }, asked_about_me: { type: "boolean" } }, ["name"]),
+    run: async (tx, a) => {
+      const c = await circleRef(tx, str(a, "name"));
+      await tx`update my_circle set last_contact_at = now() where id = ${c.id}`;
+      if (bool(a, "asked_about_me")) await tx`insert into asked_about_me (circle_id) values (${c.id})`;
+      return { logged: c.name };
+    },
+  },
+  {
+    name: "someone_asked_about_me",
+    description: "Someone (anyone) asked how the pastor is really doing. Resets the 30-day 'when did someone last ask?' prompt.",
+    inputSchema: obj({}),
+    run: async (tx) => { await tx`insert into asked_about_me default values`; return { noted: true }; },
+  },
+  {
+    name: "my_rhythm",
+    description: "Add one of the pastor's own rhythms (label + every N days), or log that it happened (done=true).",
+    inputSchema: obj({ label: { type: "string" }, every_days: { type: "integer", minimum: 1, maximum: 365 }, done: { type: "boolean" } }, ["label"]),
+    run: async (tx, a) => {
+      const label = str(a, "label")!;
+      const [ex] = await tx`select id from my_rhythms where lower(label) = lower(${label})`;
+      if (bool(a, "done")) {
+        if (!ex) throw new ToolError(`No rhythm called "${label}". Add it first with every_days.`);
+        return (await tx`update my_rhythms set last_done_on = current_date where id = ${ex.id} returning label, last_done_on`)[0];
+      }
+      if (ex) return (await tx`update my_rhythms set every_days = ${a.every_days ? Number(a.every_days) : 7} where id = ${ex.id} returning label, every_days`)[0];
+      return (await tx`insert into my_rhythms (label, every_days) values (${label}, ${a.every_days ? Number(a.every_days) : 7}) returning label, every_days`)[0];
+    },
+  },
+  {
+    name: "set_care_volunteer",
+    description: "Mark a member as willing to help with care tasks, with what they'll do (meals, visits, rides, moving, yard, cards, calls, childcare, repairs). willing=false removes them. Adults only.",
+    inputSchema: obj({ person: P, willing: { type: "boolean" }, skills: { type: "array", items: { type: "string", enum: [...SKILLS] } } }, ["person", "willing"]),
+    run: async (tx, a) => {
+      const p = await person(tx, str(a, "person"));
+      const skills = ((a.skills as string[] | undefined) ?? []).filter((x) => (SKILLS as readonly string[]).includes(x));
+      const [r] = await tx`update people set care_volunteer = ${bool(a, "willing")}, volunteer_skills = ${skills}::text[]
+                           where id = ${p.id} and (birthdate is null or age_years(birthdate) >= 18) returning id`;
+      if (!r) throw new ToolError(`${p.name} can't be a care volunteer (under 18, or not found).`);
+      return { person: p.name, willing: bool(a, "willing"), skills };
+    },
+  },
+  {
+    name: "create_care_task",
+    description: "Turn a need into a care task: meal_train (give dates), hospital_visit, ride, moving, yard, card, call, other. details = only what the family chose to share (dietary notes, drop-off time); volunteers see it. address only if the family OK'd sharing it. Never put prayer, pressure points, notes or ratings in a task.",
+    inputSchema: obj({ person: P, kind: { type: "string", enum: [...TASK_KINDS] }, title: { type: "string" }, details: { type: "string" },
+                       address: { type: "string" }, dates: { type: "array", items: { type: "string" }, description: "YYYY-MM-DD, one per slot" } }, ["person", "kind", "title", "dates"]),
+    run: async (tx, a) => {
+      const p = await person(tx, str(a, "person"));
+      const dates = ((a.dates as string[] | undefined) ?? []).filter((d) => DATE.test(d));
+      if (!dates.length) throw new ToolError("Give at least one date (YYYY-MM-DD).");
+      const [t] = await tx`insert into care_tasks (person_id, kind, title, details, address)
+        values (${p.id}, ${oneOf(a, "kind", TASK_KINDS)}, ${str(a, "title")}, ${str(a, "details", false)}, ${str(a, "address", false)}) returning id, title`;
+      for (const d of dates) await tx`insert into care_task_slots (task_id, slot_date) values (${t.id}, ${d})`;
+      return { ...t, for: p.name, slots: dates };
+    },
+  },
+  {
+    name: "list_care_tasks",
+    description: "Open care tasks with each slot's date, volunteer and status (open, asked, yes, no, done).",
+    inputSchema: obj({ include_done: { type: "boolean" } }),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => await tx`
+      select t.id, t.title, t.kind, t.status, concat_ws(' ', coalesce(p.nickname, p.first_name), p.last_name) as for_person,
+             (select json_agg(json_build_object('slot_id', s.id, 'date', s.slot_date, 'status', s.status,
+                       'volunteer', concat_ws(' ', coalesce(v.nickname, v.first_name), v.last_name)) order by s.slot_date)
+                from care_task_slots s left join people v on v.id = s.volunteer_id where s.task_id = t.id) as slots
+      from care_tasks t join people p on p.id = t.person_id
+      where ${bool(a, "include_done")} or t.status in ('open','filled') order by t.created_at desc`,
+  },
+  {
+    name: "suggest_volunteers",
+    description: "Who could help with a care task: willing adults with the matching skill, not the family itself, fewest recent asks first. Then draft a short personal ask for the pastor to send ('Could you take a meal to the Hendersons Thursday? Reply YES') and record it with update_care_slot status asked.",
+    inputSchema: obj({ task: { type: "string" } }, ["task"]),
+    annotations: { readOnlyHint: true },
+    run: async (tx, a) => {
+      const t = await taskRef(tx, str(a, "task"));
+      return { task: t.title, people: await tx`select person_id, name, reasons from suggest_volunteers(${t.id}::uuid)` };
+    },
+  },
+  {
+    name: "update_care_slot",
+    description: "Record a volunteer on a care-task slot and where it stands: asked (pastor sent the ask), yes, no, done. The task becomes filled when every slot has a yes, and done when every slot is done.",
+    inputSchema: obj({ slot_id: { type: "string" }, volunteer: P, status: { type: "string", enum: ["open", "asked", "yes", "no", "done"] } }, ["slot_id", "status"]),
+    run: async (tx, a) => {
+      const vol = str(a, "volunteer", false);
+      const v = vol ? await person(tx, vol) : null;
+      const [r] = await tx`update care_task_slots set status = ${oneOf(a, "status", ["open", "asked", "yes", "no", "done"])},
+                             volunteer_id = coalesce(${v?.id ?? null}::uuid, volunteer_id)
+                           where id = ${str(a, "slot_id")} returning id, slot_date, status`;
+      if (!r) throw new ToolError("No such slot. Use list_care_tasks.");
+      return { ...r, volunteer: v?.name };
+    },
+  },
+];
+
+export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools, ...careTools, ...ringTools, ...networkTools, ...eventTools, ...circleTools];

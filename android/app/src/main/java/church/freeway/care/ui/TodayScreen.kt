@@ -31,7 +31,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
 @Composable
-fun TodayScreen(onOpenPerson: (String) -> Unit, onNote: (String) -> Unit, onSummary: (() -> Unit)? = null, onEvents: (() -> Unit)? = null) {
+fun TodayScreen(onOpenPerson: (String) -> Unit, onNote: (String) -> Unit, onSummary: (() -> Unit)? = null, onEvents: (() -> Unit)? = null, onCareTasks: (() -> Unit)? = null) {
     val ctx = LocalContext.current
     val repo = remember { Repo(ctx) }
     val scope = rememberCoroutineScope()
@@ -46,7 +46,9 @@ fun TodayScreen(onOpenPerson: (String) -> Unit, onNote: (String) -> Unit, onSumm
     androidx.compose.foundation.layout.Row {
         if (onSummary != null) TextButton(onClick = onSummary, modifier = Modifier.padding(start = 8.dp)) { Text("This week's summary") }
         if (onEvents != null) TextButton(onClick = onEvents) { Text("Events") }
+        if (onCareTasks != null) TextButton(onClick = onCareTasks) { Text("Care tasks") }
     }
+    MyCircleCards()
     when {
         error != null && list == null -> Centered { Text(error!!); TextButton(onClick = { reload++ }) { Text("Try again") } }
         list == null -> Centered { Text("Loading…") }
