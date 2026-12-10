@@ -339,7 +339,7 @@ RLS on every table, per §4.
 
 - Author-only unless shared (RLS).
 - Never used in batch/holiday drafts. Never in a prefilled opener. May set a daily pick's *reason*, shown only to that pastor.
-- Never exported, never sent to Muse or any third party.
+- Never exported, never sent to Muse or any third party. (The only thing Muse ever gets from us is the names-only people list below, pasted by the admin.)
 - Without `notes_consent`, a person keeps only basics, family dates, conversation status, and promises.
 - Consent script: *"I keep a few notes so I can pray for you and remember what matters to you. Is that okay?"* Logged with date and pastor.
 - `do_not_text` and `snoozes` are always respected.
@@ -1478,3 +1478,4 @@ One page, approved by the board, covering:
 - **Not ours** (Roy): people in PCO who aren't Freeway people (gave once, another church, moved, deceased). Archive with a reason (`people.archive_reason`, `archive_note` = which church). From the clean-up card or the profile (admin). Hidden everywhere, stays hidden across PCO syncs, never deleted (PCO would re-import). Tool `mark_not_ours`; undo via `sort_people undo`.
 - **Services = core team** (Roy): anyone on a PCO Services team gets the Core ring automatically (a pastor's override still wins). Their team positions (e.g. "Greeters (Front door, Coffee)") sync from PCO into the role and show on the profile and in the ring's reasons.
 - **Everyone is visible; only my assigned people get nudges.** People opens on everyone (men, women, kids); *Mine* narrows it, and search always looks at everyone. Texts and calls are logged for anyone who matches, and Care Level and rings cover the whole care pool. Daily picks, the rhythm, batches and follow-up nudges stay limited to the people assigned to me (Roy: men). On a shared family phone the sender's name decides who gets the log, before "assigned to me".
+- **Muse people list** (Roy): Setup → Admin → *Muse people list* copies a prompt with the **names** of the adults in the care pool (no one under 18, no archived/Not ours, nothing else: no phones, emails, ages, ratings or notes) so Muse watches only church people among Roy's Facebook/Instagram friends and sends `add_signal` for them. Muse can't read the list itself; the admin pastes it. Each copy and who was on it is recorded (`muse_list_copies`, audited). *Copy new* sends only people added since. Optional Weekly/Monthly reminder on Today ("Muse check-in: N new people", Copy for Muse / Later). Muse is Meta: its consent screen says connector info can be used to improve Meta AI, so names pasted there leave our control.
