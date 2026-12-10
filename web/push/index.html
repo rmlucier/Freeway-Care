@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<!-- Freeway Care push response page (SPEC §10b). Static: host anywhere (Vercel/GitHub Pages).
+     Link format: https://<host>/push/?c=<code>. It calls the push Edge Function; the code is the only key. -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>Freeway Church</title>
+<style>
+ body{font:17px/1.5 system-ui,sans-serif;max-width:520px;margin:0 auto;padding:24px;color:#222}
+ h1{font-size:22px} label{display:block;margin:18px 0 6px;font-weight:600}
+ textarea,select{width:100%;font:inherit;padding:10px;border:1px solid #bbb;border-radius:8px;box-sizing:border-box}
+ textarea{min-height:110px} button{margin-top:20px;width:100%;padding:14px;font:inherit;font-weight:600;border:0;border-radius:10px;background:#1b5e20;color:#fff}
+ .muted{color:#666}.scale{display:flex;gap:8px}.scale label{margin:0;font-weight:400}
+</style></head><body>
+<div id="app"><p class="muted">Loading…</p></div>
+<script>
+const API = "https://advzcmzrkqqxwlgluiws.supabase.co/functions/v1/push/";
+const code = new URLSearchParams(location.search).get("c") || "";
+const app = document.getElementById("app");
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+function done(msg){ app.innerHTML = `<h1>Thank you</h1><p>${esc(msg)}</p>`; }
+fetch(API + encodeURIComponent(code)).then(r => r.ok ? r.json() : Promise.reject()).then(p => {
+  if (!p.open) return done("This one has wrapped up. Thanks for being part of it.");
+  const fields = (p.form || []).map(q => {
+    const id = esc(q.id), label = `<label for="${id}">${esc(q.label)}</label>`;
+    if (q.type === "choice") return label + `<select id="${id}" name="${id}"><option value=""></option>${(q.options||[]).map(o=>`<option>${esc(o)}</option>`).join("")}</select>`;
+    if (q.type === "scale") return label + `<div class="scale">${[1,2,3,4,5].map(n=>`<label><input type="radio" name="${id}" value="${n}"> ${n}</label>`).join("")}</div>`;
+    return label + `<textarea id="${id}" name="${id}" maxlength="2000"></textarea>`;
+  }).join("");
+  app.innerHTML = `<h1>Hi ${esc(p.first_name)}</h1><p>${esc(p.ask)}</p><form id="f">${fields}
+    <p class="muted">Only your pastor sees this.</p><button>Send</button></form>`;
+  document.getElementById("f").onsubmit = e => {
+    e.preventDefault();
+    const answers = Object.fromEntries([...new FormData(e.target)].filter(([,v]) => v));
+    fetch(API + encodeURIComponent(code), {method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify({answers})})
+      .then(r => r.ok ? done("Your pastor got it and will be praying with you.") : Promise.reject())
+      .catch(() => alert("That didn't go through. Try again in a minute."));
+  };
+}).catch(() => { app.innerHTML = "<h1>Link not found</h1><p class='muted'>Ask your pastor for a new link.</p>"; });
+</script></body></html>

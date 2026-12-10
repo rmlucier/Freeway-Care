@@ -36,3 +36,6 @@ jobs:
       - name: Deploy Edge Functions
         if: steps.gate.outputs.go == 'true' && hashFiles('supabase/functions/mcp/index.ts') != ''
         run: supabase functions deploy mcp --use-api --no-verify-jwt --yes
+      - name: Deploy push response API
+        if: steps.gate.outputs.go == 'true' && hashFiles('supabase/functions/push/index.ts') != ''
+        run: supabase functions deploy push --use-api --no-verify-jwt --yes

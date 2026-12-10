@@ -803,9 +803,16 @@ const batchTools: Tool[] = [
       if (!list.length) throw new ToolError("No drafts given.");
       const problems: string[] = [];
       const rows: { person_id: string | null; thread_id: string | null; body: string; name: string }[] = [];
+      const [{ occasion }] = await tx`select occasion from batches where id = ${b.id}`;
       for (const d of list) {
         const r = await recipient(tx, d);
-        const body = str(d, "body")!;
+        let body = str(d, "body")!;
+        if (body.includes("{link}")) {
+          if (!occasion?.startsWith("push:") || !r.person_id) throw new ToolError("{link} works only in a push batch, to one person.");
+          const [{ l }] = await tx`select push_link(${occasion.slice(5)}::uuid, ${r.person_id}) as l`;
+          if (!l) throw new ToolError(`No response link for ${r.name}: the push page isn't hosted yet (set_push_page_url), or they're not in the push.`);
+          body = body.replaceAll("{link}", l);
+        }
         const v = await draftCheck(tx, body, "batch", r.person_id);
         if (v.length) problems.push(`${r.name}: ${v.join("; ")}`);
         rows.push({ ...r, body });
@@ -1721,6 +1728,189 @@ const commsTools: Tool[] = [
   },
 ];
 
+// ── Pushes (§10b): one ask of every person, as personal conversations, filed back into their profile ──
+async function pushRef(tx: TransactionSql, ref: string | null) {
+  if (!ref) throw new ToolError(`Missing "push".`);
+  const rows = UUID.test(ref) ? await tx`select id, name, status, response_kind, money_topic, starts_on from pushes where id = ${ref}`
+    : await tx`select id, name, status, response_kind, money_topic, starts_on from pushes where lower(name) like ${"%" + ref.toLowerCase() + "%"} or slug = ${ref}
+               order by created_at desc`;
+  if (rows.length !== 1) throw new ToolError(rows.length ? `"${ref}" matches ${rows.map((r) => r.name).join(", ")}.` : `No push "${ref}".`);
+  return rows[0];
+}
+const FORM_ITEM = obj({ id: { type: "string" }, type: { type: "string", enum: ["text", "choice", "scale", "prayer"] }, label: { type: "string" },
+                        options: { type: "array", items: { type: "string" } } }, ["id", "type", "label"]);
+
+const pushTools: Tool[] = [
+  {
+    name: "create_push",
+    description: "Plan a push (admin): name, dates, audience, the ask in plain words, response kind, optional built-in page questions, follow-up rule. Stays 'planning' until launch_push. Propose it to the pastor and confirm before creating. Money topics: set money_topic (no amounts ever, only close/regular people).",
+    inputSchema: obj({ name: { type: "string" }, slug: { type: "string", description: "short-url-name" }, starts_on: { type: "string" }, ends_on: { type: "string" },
+      audience: { type: "array", items: { type: "string", enum: ["adults", "teens", "attended", "close_regular"] } }, ask: { type: "string" },
+      response_kind: { type: "string", enum: ["assessment", "prayer", "commitment", "signup", "reflection"] }, response_url: { type: "string" },
+      form: { type: "array", items: FORM_ITEM }, sermon_series: { type: "string" }, money_topic: { type: "boolean" },
+      followup_rule: obj({ after_response_days: { type: "integer" }, then_every_days: { type: "integer" }, after_close_every_days: { type: "integer" } }),
+      priority: { type: "integer" } }, ["name", "slug", "starts_on", "ends_on", "ask", "response_kind"]),
+    run: async (tx, a, c) => {
+      if (c.role !== "admin") throw new ToolError("Pushes are planned by the admin pastor.");
+      const [p] = await tx`insert into pushes (name, slug, starts_on, ends_on, audience, ask, response_kind, response_url, form, sermon_series, money_topic, followup_rule, priority)
+        values (${str(a, "name")}, ${str(a, "slug")}, ${date(a, "starts_on", true)}, ${date(a, "ends_on", true)}, ${(a.audience as string[] | undefined) ?? ["adults"]},
+                ${str(a, "ask")}, ${oneOf(a, "response_kind", ["assessment", "prayer", "commitment", "signup", "reflection"])}, ${str(a, "response_url", false)},
+                ${tx.json((a.form ?? []) as never)}, ${str(a, "sermon_series", false)}, ${bool(a, "money_topic")},
+                ${tx.json((a.followup_rule ?? { after_response_days: 3, then_every_days: 7, after_close_every_days: 30 }) as never)}, ${Number(a.priority ?? 0)})
+        returning id, name, status`;
+      return p;
+    },
+  },
+  {
+    name: "update_push",
+    description: "Change a planning or live push: ask, dates, form, follow-up rule, priority. Or move it to 'closing' on its last week.",
+    inputSchema: obj({ push: { type: "string" }, ask: { type: "string" }, ends_on: { type: "string" }, form: { type: "array", items: FORM_ITEM },
+      followup_rule: obj({ after_response_days: { type: "integer" }, then_every_days: { type: "integer" }, after_close_every_days: { type: "integer" } }),
+      priority: { type: "integer" }, status: { type: "string", enum: ["planning", "live", "closing"] } }, ["push"]),
+    run: async (tx, a, c) => {
+      if (c.role !== "admin") throw new ToolError("Admin only.");
+      const p = await pushRef(tx, str(a, "push"));
+      const set: Record<string, unknown> = {};
+      if (a.ask) set.ask = str(a, "ask"); if (a.ends_on) set.ends_on = date(a, "ends_on");
+      if (a.form) set.form = tx.json(a.form as never); if (a.followup_rule) set.followup_rule = tx.json(a.followup_rule as never);
+      if (a.priority !== undefined) set.priority = Number(a.priority); if (a.status) set.status = a.status;
+      if (!Object.keys(set).length) throw new ToolError("Nothing to change.");
+      await tx`update pushes set ${tx(set, ...Object.keys(set))} where id = ${p.id}`;
+      return { push: p.name, changed: Object.keys(set) };
+    },
+  },
+  {
+    name: "launch_push",
+    description: "Launch Sunday (admin): makes it live, enrolls everyone in the audience (never needs-care people), and opens the launch batch. Then write one personal text per person, a question not an announcement, put {link} where their personal response link goes, add_drafts to the batch, finish_drafting. Teens 16–17 only through teen+parent threads.",
+    inputSchema: obj({ push: { type: "string" }, allow_overlap: { type: "boolean" } }, ["push"]),
+    run: async (tx, a, c) => {
+      if (c.role !== "admin") throw new ToolError("Admin only.");
+      const p = await pushRef(tx, str(a, "push"));
+      const [r] = await tx`select * from launch_push(${p.id}, ${bool(a, "allow_overlap")})`;
+      const people = await tx`select concat_ws(' ', coalesce(x.nickname, x.first_name), x.last_name) as name, x.closeness, a.teen
+                              from push_audience(${p.id}) a join people x on x.id = a.person_id order by x.first_name`;
+      const [b] = await tx`select name from batches where id = ${r.batch_id}`;
+      return { batch: b.name, audience: r.audience, people, next: "add_drafts to this batch (use {link}), then finish_drafting." };
+    },
+  },
+  {
+    name: "push_status",
+    description: "Participation by status, and your people with theirs (names only to pastors; the app shows no percentages).",
+    inputSchema: obj({ push: { type: "string" } }, ["push"]), annotations: { readOnlyHint: true },
+    run: async (tx, a) => (await tx`select push_status(${(await pushRef(tx, str(a, "push"))).id}) as s`)[0].s,
+  },
+  {
+    name: "push_picks",
+    description: "People asked but not responded who can get a push angle in today's picks (yours; never needs-care; at most one push or event mention a week). Use at most 1 of the 3 daily picks; regular care first. After using one, call mark_push_mention.",
+    inputSchema: obj({}), annotations: { readOnlyHint: true },
+    run: async (tx) => tx`select name, push, ask, days_since_asked from push_pick_candidates(5)`,
+  },
+  {
+    name: "mark_push_mention",
+    description: "Record that a pick or text mentioned the push to this person (starts the one-a-week cap).",
+    inputSchema: obj({ push: { type: "string" }, person: P }, ["push", "person"]),
+    run: async (tx, a) => {
+      const p = await pushRef(tx, str(a, "push")); const who = await person(tx, str(a, "person"));
+      await tx`select mark_push_mention(${p.id}, ${who.id})`;
+      return { ok: true };
+    },
+  },
+  {
+    name: "record_push_response",
+    description: "File someone's reply to the push where it belongs: prayer → a prayer request with weekly check-back (needs their notes consent); commitment → a commitment with a 14–21 day check-back (money topics: kind generosity, no text, never amounts); reflection → private note; signup → status only. Marks them responded.",
+    inputSchema: obj({ push: { type: "string" }, person: P, text: { type: "string", description: "What they said, in their words (not for money topics)" },
+                       status: { type: "string", enum: ["responded", "followed_up", "completed", "declined"] } }, ["push", "person"]),
+    run: async (tx, a) => {
+      const p = await pushRef(tx, str(a, "push")); const who = await person(tx, str(a, "person"));
+      const text = str(a, "text", false); let ref: string | null = null;
+      const status = oneOf(a, "status", ["responded", "followed_up", "completed", "declined"], false) ?? "responded";
+      if (status === "responded" && p.response_kind === "prayer" && text) {
+        [{ id: ref }] = await tx`insert into prayer_requests (person_id, request, cadence, check_back_on, push_id)
+                                 values (${who.id}, ${text}, 'weekly', current_date + 7, ${p.id}) returning id`;
+      } else if (status === "responded" && p.response_kind === "commitment") {
+        [{ id: ref }] = await tx`insert into commitments (person_id, push_id, kind, description, check_back_on)
+          values (${who.id}, ${p.id}, ${p.money_topic ? "generosity" : "next_step"}, ${p.money_topic ? null : text}, current_date + 14) returning id`;
+      } else if (status === "responded" && p.response_kind === "reflection" && text) {
+        [{ id: ref }] = await tx`insert into private_notes (person_id, body) values (${who.id}, ${p.name + ": " + text}) returning id`;
+      }
+      await tx`select mark_push_response(${p.id}, ${who.id}, ${ref}, ${status})`;
+      return { person: who.name, status, filed: ref ? p.response_kind : null };
+    },
+  },
+  {
+    name: "import_assessment_results",
+    description: "Bulk import assessment results for a push (from the assessment tool or CSV): scores, a short summary, suggested path stage and next step. The pastor confirms any path-stage change separately (suggest, don't set).",
+    inputSchema: obj({ push: { type: "string" }, rows: { type: "array", items: obj({ person: P, taken_on: { type: "string" }, scores: { type: "object" }, summary: { type: "string" },
+      suggested_path_stage: { type: "string", enum: ["guest", "connect", "cultivate", "contribute", "lead"] }, suggested_next_step: { type: "string" } }, ["person"]) } }, ["push", "rows"]),
+    run: async (tx, a) => {
+      const p = await pushRef(tx, str(a, "push")); const done: string[] = [];
+      for (const r of (a.rows as Args[])) {
+        const who = await person(tx, str(r, "person"));
+        const [{ id }] = await tx`insert into assessment_results (person_id, push_id, taken_on, scores, summary, suggested_path_stage, suggested_next_step)
+          values (${who.id}, ${p.id}, ${date(r, "taken_on") ?? new Date().toISOString().slice(0, 10)}, ${tx.json((r.scores ?? {}) as never)}, ${str(r, "summary", false)},
+                  ${str(r, "suggested_path_stage", false)}, ${str(r, "suggested_next_step", false)}) returning id`;
+        await tx`select mark_push_response(${p.id}, ${who.id}, ${id}, 'responded')`;
+        done.push(who.name);
+      }
+      return { imported: done };
+    },
+  },
+  {
+    name: "push_followups",
+    description: "Your follow-ups due by each push's rule (e.g. results conversation 3 days after, then weekly; breakthrough prayers monthly after close). After following up, record_push_response with status followed_up.",
+    inputSchema: obj({}), annotations: { readOnlyHint: true },
+    run: async (tx) => tx`select push, name, status, responded_at, why from push_followups()`,
+  },
+  {
+    name: "push_summary",
+    description: "Close-out report: participation, prayers filed/answered, commitments, assessments, testimony-OK stories, and your people who never responded (for a gentle personal follow-up, not a batch).",
+    inputSchema: obj({ push: { type: "string" } }, ["push"]), annotations: { readOnlyHint: true },
+    run: async (tx, a) => (await tx`select push_summary(${(await pushRef(tx, str(a, "push"))).id}) as s`)[0].s,
+  },
+  {
+    name: "close_push",
+    description: "Close a push (admin) and return its summary. Prayers stay open until answered; results stay on profiles.",
+    inputSchema: obj({ push: { type: "string" } }, ["push"]),
+    run: async (tx, a, c) => {
+      if (c.role !== "admin") throw new ToolError("Admin only.");
+      const p = await pushRef(tx, str(a, "push"));
+      await tx`update pushes set status = 'closed' where id = ${p.id}`;
+      return (await tx`select push_summary(${p.id}) as s`)[0].s;
+    },
+  },
+  {
+    name: "sermon_next_step",
+    description: "Sunday's next step as a one-week push to the people who were there (Monday: draft a personal question per person in a batch, not a reminder). money_topic: only close/regular people, and replies are stored as generosity with no details.",
+    inputSchema: obj({ step: { type: "string" }, money_topic: { type: "boolean" }, sunday: { type: "string" } }, ["step"]),
+    run: async (tx, a, c) => {
+      const [{ id }] = await tx`select create_sermon_step(${str(a, "step")}, ${bool(a, "money_topic")}, ${date(a, "sunday") ?? null}::date) as id`;
+      const [{ n }] = await tx`select count(*)::int as n from push_participation where push_id = ${id}`;
+      let batch: string | null = null;
+      if (c.role === "admin") {
+        const occ = "push:" + id;
+        const [ex] = await tx`select name from batches where occasion = ${occ} and status in ('draft','review')`;
+        batch = ex?.name ?? (await tx`insert into batches (name, occasion) values (${"Next step: " + str(a, "step")!.slice(0, 40)}, ${occ}) returning name`)[0].name;
+      }
+      const people = await tx`select concat_ws(' ', coalesce(x.nickname, x.first_name), x.last_name) as name from push_participation pp
+                              join people x on x.id = pp.person_id where pp.push_id = ${id} order by x.first_name`;
+      return { push_id: id, people: people.map((r) => r.name), count: n, batch,
+               next: batch ? "Monday: one varied question per person (\"what next step did you land on from sunday?\"), add_drafts to this batch, finish_drafting."
+                           : "Roy drafts Monday's batch." };
+    },
+  },
+  {
+    name: "set_push_page_url",
+    description: "Where the push response page is hosted (https URL ending in /push/). Admin. Until set, {link} can't be used.",
+    inputSchema: obj({ url: { type: "string" } }, ["url"]),
+    runSystem: async (sql, a, c) => {
+      const url = str(a, "url")!;
+      if (!/^https:\/\/[^\s]+\/push\/$/.test(url)) throw new ToolError("Use an https URL ending in /push/");
+      await sql`update churches set push_page_url = ${url} where id = ${c.churchId}`;
+      return { ok: true };
+    },
+  },
+];
+
 // ── Leader care (§10d.7) and the board snapshot (§10d.8) ──
 const leaderTools: Tool[] = [
   {
@@ -1967,4 +2157,4 @@ const familyTools: Tool[] = [
   },
 ];
 
-export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools, ...careTools, ...ringTools, ...networkTools, ...eventTools, ...circleTools, ...prayerTeamTools, ...leaderTools, ...commsTools, ...familyTools];
+export const tools: Tool[] = [...readTools, ...writeTools, ...pcoTools, ...attendanceTools, ...todayTools, ...batchTools, ...restTools, ...summaryTools, ...careTools, ...ringTools, ...networkTools, ...eventTools, ...circleTools, ...prayerTeamTools, ...leaderTools, ...commsTools, ...pushTools, ...familyTools];
