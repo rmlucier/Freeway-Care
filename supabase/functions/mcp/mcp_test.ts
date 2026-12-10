@@ -479,3 +479,35 @@ Deno.test("Comms rhythm: big message, plan, email and stage checks, Claude can't
     await sql`delete from comms_weeks`; await sql`delete from comms_months`;
   }
 });
+
+Deno.test("Pushes: plan, launch with personal links, file responses, follow-ups, close", async () => {
+  try {
+    const day = (n: number) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+    const cp = await call("roy", "create_push", { name: "Breakthrough Month", slug: "breakthrough", starts_on: day(0), ends_on: day(30),
+      ask: "What's your breakthrough prayer?", response_kind: "prayer", form: [{ id: "prayer", type: "prayer", label: "What are you believing God for?" }] });
+    assert(!cp.isError, cp.text);
+    assert((await call("elissa", "create_push", { name: "x", slug: "xyz", starts_on: day(0), ends_on: day(1), ask: "x", response_kind: "signup" })).isError);
+    const l = await call("roy", "launch_push", { push: "Breakthrough" });
+    assert(!l.isError && l.data.audience > 0, l.text);
+    const noPage = await call("roy", "add_drafts", { batch: l.data.batch, drafts: [{ person: "Pete Practice", body: "Pete, what's one thing you're believing God for? {link}" }] });
+    assert(noPage.isError && /hosted/.test(noPage.text), noPage.text);
+    assert(!(await call("roy", "set_push_page_url", { url: "https://care.example.test/push/" })).isError);
+    const d = await call("roy", "add_drafts", { batch: l.data.batch, drafts: [{ person: "Pete Practice", body: "Pete, what's one thing you're believing God for? {link}" }] });
+    assert(!d.isError, d.text);
+    const [dr] = await sql`select body from drafts where person_id = '00000000-0000-0000-0000-000000000001' and body like '%care.example.test%'`;
+    assert(dr && !dr.body.includes("{link}"), "link filled in server-side");
+    const r = await call("roy", "record_push_response", { push: "Breakthrough", person: "Pete Practice", text: "A new job by spring" });
+    assert(!r.isError && r.data.filed === "prayer", r.text);
+    assert(!(await call("roy", "push_status", { push: "Breakthrough" })).isError);
+    assert(!(await call("roy", "push_picks")).isError);
+    assert(!(await call("roy", "push_followups")).isError);
+    const s = await call("roy", "close_push", { push: "Breakthrough" });
+    assertEquals(s.data.prayers.filed, 1, s.text);
+    const step = await call("roy", "sermon_next_step", { step: "choose one step of generosity", money_topic: true });
+    assert(!step.isError && step.data.batch, step.text);
+  } finally {
+    await sql`delete from prayer_requests where push_id is not null`; await sql`delete from commitments where push_id is not null`;
+    await sql`delete from batches where occasion like 'push:%'`; await sql`delete from pushes`;
+    await sql`update churches set push_page_url = null`;
+  }
+});

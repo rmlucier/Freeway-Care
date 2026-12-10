@@ -75,3 +75,10 @@ Connectors: Freeway Care (a token for each pastor's task) and Block Scheduling. 
 > Use Freeway Care. Call get_comms_week and draft one sentence for Sunday's stage with one action, using draft_stage_line. The big message, or something this Sunday or needing action this week. Never a list.
 
 Before any church-wide text about an event, ask Claude for broadcast_exclusions and take those people off the list: personal invites win.
+
+**Pushes (when one is live)**
+- In the daily picks task, add: "Call push_picks. Use at most one as a pick with the push as the reason, never for someone who needs care, then mark_push_mention."
+- **Monday 6:30 (Roy's Claude):** "If there's a sermon next step from Sunday, draft a personal question per person in its batch (not a reminder), varied, then finish_drafting."
+- **Daily (each pastor):** "Call push_followups and fold any due follow-ups into today's list."
+
+**Push response page hosting (one time):** the page is `web/push/index.html` (static). Host it (Vercel or GitHub Pages) at a URL ending in `/push/`, then tell Claude `set_push_page_url`. Supabase only serves HTML on a custom domain, so the page can't live on the Edge Function itself.

@@ -26,6 +26,7 @@ import church.freeway.care.data.s
 import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.put
 
 /** Sunday check-in (§13a.1): tap who you talked with. Logs in-person, so Monday won't prompt a text to them. */
 @Composable
@@ -43,6 +44,7 @@ fun CheckinScreen(onNote: (String) -> Unit) {
     val l = list ?: return Centered { Text("Loading…") }
     if (l.isEmpty()) return Centered { Text("Nobody to show yet. Check-ins appear after the PCO sync, or mark who was here on the Sunday tab.") }
     LazyColumn {
+        item { SermonStepPrompt() }
         item {
             Text(if (l.first().b("from_checkins")) "People here today" else "No check-ins today. Your people:",
                 modifier = androidx.compose.ui.Modifier.padding(16.dp))
@@ -62,5 +64,29 @@ fun CheckinScreen(onNote: (String) -> Unit) {
             )
             HorizontalDivider()
         }
+    }
+}
+
+/** §10b: "Was there a next step today worth following up?" One line → a one-week push to the people who were there. */
+@Composable
+private fun SermonStepPrompt() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var step by remember { mutableStateOf("") }
+    var money by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    androidx.compose.foundation.layout.Column(Modifier.padding(16.dp)) {
+        Text("Was there a next step today worth following up?", style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
+        androidx.compose.material3.OutlinedTextField(step, { step = it }, Modifier.padding(top = 6.dp), placeholder = { Text("e.g. read John this week") })
+        androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Checkbox(money, { money = it }); Text("Money topic (close and regular people only, nothing recorded)")
+        }
+        TextButton(enabled = step.isNotBlank() && msg == null, onClick = { scope.launch {
+            runCatching { ctx.app.supabase.postgrest.rpc("create_sermon_step", kotlinx.serialization.json.buildJsonObject {
+                put("p_step", step.trim()); put("p_money", money) }) }
+                .onSuccess { msg = "Saved. Monday, Claude drafts a personal question for each person; you review and send." }
+                .onFailure { msg = it.message }
+        } }) { Text("Follow up this week") }
+        msg?.let { Text(it) }
     }
 }
