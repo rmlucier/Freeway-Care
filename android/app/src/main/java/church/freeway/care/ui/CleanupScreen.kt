@@ -55,6 +55,7 @@ fun CleanupScreen() {
     var preview by remember { mutableStateOf<JsonObject?>(null) }
     var last by remember { mutableStateOf<Pair<String, String>?>(null) }   // (id, name) for Undo
     var msg by remember { mutableStateOf<String?>(null) }
+    var notOurs by remember { mutableStateOf<Pair<String, String>?>(null) }
     LaunchedEffect(reload) {
         progress = runCatching { pg.rpc("cleanup_progress").decodeAs<JsonObject>() }.getOrNull()
         queue = runCatching { pg.rpc("triage_queue", buildJsonObject { put("p_limit", 30) }).decodeList<JsonObject>() }.getOrDefault(emptyList())
@@ -104,6 +105,10 @@ fun CleanupScreen() {
                     last = null; msg = "Undone."; reload++ } }) { Text("Undo") } }
             }
         }
+        notOurs?.let { (nid, nname) -> NotOursDialog(nname, onPick = { r, n -> notOurs = null; scope.launch {
+            runCatching { pg.rpc("mark_not_ours", buildJsonObject { put("p_person", nid); put("p_reason", r); put("p_note", n) }) }
+                .onSuccess { last = nid to nname; msg = "$nname: not ours"; queue = queue.filterNot { it.s("id") == nid } }
+                .onFailure { msg = "Couldn't save. Try again." } } }, onDismiss = { notOurs = null }) }
         if (queue.isEmpty()) Text("All sorted. 🎉", modifier = Modifier.padding(16.dp))
         queue.take(8).forEach { r ->
             val id = r.s("id") ?: return@forEach
@@ -135,6 +140,7 @@ fun CleanupScreen() {
                                     TextButton(onClick = { decide(id, name, "keep") }) { Text("Keep") }
                                     OutlinedButton(onClick = { decide(id, name, "fringe") }) { Text("Fringe") }
                                     TextButton(onClick = { decide(id, name, "archive") }) { Text("Archive") }
+                                    TextButton(onClick = { notOurs = id to name }) { Text("Not ours") }
                                 }
                             }
                         }
@@ -143,4 +149,38 @@ fun CleanupScreen() {
             }
         }
     }
+}
+
+val NOT_OURS = listOf("other_church" to "Other church", "donor" to "Gave once / donor", "moved" to "Moved away",
+    "deceased" to "Deceased", "other" to "Other")
+
+/** Pick why someone isn't a Freeway person. Other church takes an optional church name. */
+@Composable
+fun NotOursDialog(name: String, onPick: (reason: String, note: String?) -> Unit, onDismiss: () -> Unit) {
+    var church by remember { mutableStateOf("") }
+    androidx.compose.material3.AlertDialog(onDismissRequest = onDismiss,
+        title = { Text("$name isn't ours") },
+        text = { Column {
+            Text("Hidden everywhere, stays hidden when Planning Center syncs. Not deleted; Undo brings them back.",
+                style = MaterialTheme.typography.bodySmall)
+            androidx.compose.material3.OutlinedTextField(church, { church = it.take(120) }, singleLine = true,
+                label = { Text("Which church? (optional)") }, modifier = Modifier.padding(vertical = 8.dp))
+            NOT_OURS.forEach { (k, label) ->
+                TextButton(onClick = { onPick(k, if (k == "other_church") church.trim().ifBlank { null } else null) }) { Text(label) }
+            }
+        } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+}
+
+/** Profile action (admin): mark someone as not a Freeway person. */
+@Composable
+fun NotOursButton(repo: church.freeway.care.data.Repo, id: String, name: String, onDone: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var open by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    TextButton(onClick = { open = true }) { Text("Not ours…") }
+    msg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    if (open) NotOursDialog(name, onPick = { r, n -> open = false; scope.launch {
+        runCatching { repo.markNotOurs(id, r, n) }.onSuccess { onDone() }.onFailure { msg = "Only the admin can do this." } } },
+        onDismiss = { open = false })
 }

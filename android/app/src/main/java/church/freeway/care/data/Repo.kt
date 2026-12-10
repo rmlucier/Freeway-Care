@@ -201,6 +201,11 @@ class Repo(private val context: Context) {
         sb.postgrest.rpc("edit_contact", buildJsonObject { put("p_id", id); put("p_channel", channel) })
     }
 
+    /** Admin: not a Freeway person (gave once, another church…). Hidden for good; undo with triage_person 'undo'. */
+    suspend fun markNotOurs(personId: String, reason: String, note: String?) {
+        sb.postgrest.rpc("mark_not_ours", buildJsonObject { put("p_person", personId); put("p_reason", reason); put("p_note", note) })
+    }
+
     suspend fun setAttendPattern(personId: String, pattern: String?) {
         sb.postgrest.rpc("set_attend_pattern", buildJsonObject { put("p_person", personId); put("p_pattern", pattern) })
     }
