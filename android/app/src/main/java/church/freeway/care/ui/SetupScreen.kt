@@ -40,7 +40,7 @@ import java.time.LocalDate
 
 /** Phone setup for background capture, plus sign-out. Each switch explains exactly what is kept. */
 @Composable
-fun SetupScreen(isStaff: Boolean, onSignOut: () -> Unit, isFamily: Boolean = false) {
+fun SetupScreen(isStaff: Boolean, onSignOut: () -> Unit, isFamily: Boolean = false, isAdmin: Boolean = false, onReplay: () -> Unit = {}) {
     val ctx = LocalContext.current
     var tick by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) { tick++; onPauseOrDispose { } }
@@ -83,6 +83,8 @@ fun SetupScreen(isStaff: Boolean, onSignOut: () -> Unit, isFamily: Boolean = fal
             RestSettings()
             HorizontalDivider()
         }
+        OrientationSettings(isAdmin = isAdmin, onReplay = onReplay)
+        HorizontalDivider()
         TextButton(onClick = onSignOut, modifier = Modifier.padding(16.dp)) { Text("Sign out (wipes this phone's copy)") }
     }
 }
@@ -110,7 +112,7 @@ fun ShareScreen(onDone: () -> Unit) {
 /** Rest (§13a.3): weekly day off + time off. No picks or notifications then. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun RestSettings() {
+internal fun RestSettings() {
     val ctx = LocalContext.current
     val sb = ctx.app.supabase
     val scope = rememberCoroutineScope()
@@ -170,7 +172,7 @@ private fun RestSettings() {
     }) { Text("+ Add time off") }
 }
 
-private suspend fun myChurch(ctx: android.content.Context): String? {
+internal suspend fun myChurch(ctx: android.content.Context): String? {
     val sb = ctx.app.supabase
     val me = sb.auth.currentUserOrNull()?.id ?: return null
     return sb.from("pastors").select { filter { eq("id", me) } }.decodeList<JsonObject>().firstOrNull()?.s("church_id")

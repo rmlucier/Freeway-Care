@@ -88,6 +88,7 @@ class BatchSendService : Service() {
 
     /** Send one SMS and wait for the radio's result for every part (60s max). */
     private suspend fun sendSms(phone: String, body: String): Boolean {
+        if (church.freeway.care.data.PracticeMode.on.value) return false   // practice mode never sends a real text
         val sms = if (Build.VERSION.SDK_INT >= 31) getSystemService(SmsManager::class.java) else @Suppress("DEPRECATION") SmsManager.getDefault()
         val parts = sms.divideMessage(body)
         val action = "church.freeway.care.SMS_SENT.${System.nanoTime()}"
