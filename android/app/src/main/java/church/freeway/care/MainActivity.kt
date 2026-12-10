@@ -8,6 +8,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ProcessLifecycleOwner
 import church.freeway.care.auth.AppLock
 import church.freeway.care.ui.FreewayCareRoot
+import io.github.jan.supabase.auth.handleDeeplinks
 
 class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -25,6 +26,10 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun handle(intent: Intent?) {
+        // Password-reset email link (church.freeway.care://reset#access_token=…): sign in, then ask for a new password.
+        if (intent?.data?.scheme == "church.freeway.care") {
+            app.supabase.handleDeeplinks(intent) { church.freeway.care.ui.LaunchRequest.setPassword.value = true }
+        }
         when (val open = intent?.getStringExtra(EXTRA_OPEN)) {
             null -> {}
             "note" -> church.freeway.care.ui.LaunchRequest.openNote.value = true

@@ -35,6 +35,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Password-reset email link -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="church.freeway.care" android:host="reset" />
+            </intent-filter>
             <!-- Share a conversation → log that you talked. The shared text is ignored. -->
             <intent-filter android:label="Log in Freeway Care">
                 <action android:name="android.intent.action.SEND" />
