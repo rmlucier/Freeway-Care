@@ -25,8 +25,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,7 +45,6 @@ import church.freeway.care.data.s
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
-private val TABS = listOf("Timeline", "About", "Care", "Promises")
 
 @Composable
 fun PersonScreen(id: String, onNote: (String) -> Unit, onOpenPerson: (String) -> Unit = {}) {
@@ -55,84 +52,93 @@ fun PersonScreen(id: String, onNote: (String) -> Unit, onOpenPerson: (String) ->
     val repo = remember { Repo(ctx) }
     val scope = rememberCoroutineScope()
     var person by remember { mutableStateOf<JsonObject?>(null) }
-    var tab by rememberSaveable { mutableIntStateOf(0) }
     var undo by remember { mutableStateOf<Pair<String, String>?>(null) }   // (log id, what was logged)
     var timelineKey by remember { mutableIntStateOf(0) }
     LaunchedEffect(undo) { if (undo != null) { kotlinx.coroutines.delay(15_000); undo = null } }
     LaunchedEffect(id) { person = runCatching { repo.person(id) }.getOrNull() }
     val p = person ?: return Centered { Text("Loading…") }
     val phone = p.s("phone_e164")
-    Column {
-        Column(Modifier.padding(Space.l)) {
-            val name = listOfNotNull(p.s("nickname") ?: p.s("first_name"), p.s("last_name")).joinToString(" ")
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l)) {
-                Avatar(p.s("photo_url"), name, 64, Modifier.shared("avatar-$id"))
-                Column {
-                    Text(name, style = MaterialTheme.typography.headlineSmall)
-                    listOfNotNull(p.s("path_stage"), p.s("next_step")).takeIf { it.isNotEmpty() }?.let {
-                        Text(it.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val reloadPerson: () -> Unit = { scope.launch { person = runCatching { repo.person(id) }.getOrNull() } }
+    // One card, top to bottom: everything we know, each section editable in place (Roy, 2026-12-10).
+    LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 88.dp)) {
+        item(key = "header") {
+            Column(Modifier.padding(Space.l)) {
+                val name = listOfNotNull(p.s("nickname") ?: p.s("first_name"), p.s("last_name")).joinToString(" ")
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.l)) {
+                    Avatar(p.s("photo_url"), name, 64, Modifier.shared("avatar-$id"))
+                    Column {
+                        Text(name, style = MaterialTheme.typography.headlineSmall)
+                        listOfNotNull(p.s("path_stage"), p.s("next_step")).takeIf { it.isNotEmpty() }?.let {
+                            Text(it.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                // Where they're at: drag by feel, saves on release. Tap the heading to fold it away (remembered).
+                var slidersOpen by rememberSaveable { mutableStateOf(true) }
+                TextButton(onClick = { slidersOpen = !slidersOpen }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+                    Text(if (slidersOpen) "Where they're at ▾" else "Where they're at ▸", style = MaterialTheme.typography.titleSmall)
+                }
+                androidx.compose.animation.AnimatedVisibility(slidersOpen) { ProfileSliders(id, p.s("attend_pattern"), p.s("path_stage")) }
+                if (p.s("needs_care") == "true") Text("Needs care", color = MaterialTheme.colorScheme.error)
+                DataRequestButton(id)
+                PersonCareLevel(id, isPastor = true, onOpenPerson = onOpenPerson, showBadge = false)
+                if (p.s("archived_at") == null) NotOursButton(repo, id,
+                    listOfNotNull(p.s("nickname") ?: p.s("first_name"), p.s("last_name")).joinToString(" "),
+                    onDone = { scope.launch { person = runCatching { repo.person(id) }.getOrNull() } })
+                else Text("Hidden: not ours" + (p.s("archive_reason")?.let { r -> " (" + (NOT_OURS.firstOrNull { it.first == r }?.second ?: r) + (p.s("archive_note")?.let { ", $it" } ?: "") + ")" } ?: ""),
+                    style = MaterialTheme.typography.bodySmall)
+                LastMetRow(id, onNote = onNote)
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (phone != null && p.s("do_not_text") != "true") Button(onClick = {
+                        scope.launch { undo = repo.logContact(id, "sms", "out", "tap_to_text") to "Logged a text"; timelineKey++ }; ctx.openText(phone, null)
+                    }) { Text("Text") }
+                    if (phone != null) OutlinedButton(onClick = {
+                        scope.launch { undo = repo.logContact(id, "call", "out", "tap_to_call") to "Logged a call"; timelineKey++ }; ctx.openDialer(phone)
+                    }) { Text("Call") }
+                    OutlinedButton(onClick = { onNote(id) }) { Text("Note") }
+                }
+                // Undo slides in under the buttons and folds away after 15 s.
+                val lastUndo = remember { mutableStateOf<Pair<String, String>?>(null) }.apply { if (undo != null) value = undo }
+                androidx.compose.animation.AnimatedVisibility(undo != null) {
+                    val (logId, label) = lastUndo.value ?: ("" to "")
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text(label, style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = { scope.launch { runCatching { repo.removeContact(logId) }; undo = null; timelineKey++ } }) { Text("Undo") }
                     }
                 }
             }
-            // Where they're at: drag by feel, saves on release. Tap the heading to fold it away (remembered).
-            var slidersOpen by rememberSaveable { mutableStateOf(true) }
-            TextButton(onClick = { slidersOpen = !slidersOpen }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
-                Text(if (slidersOpen) "Where they're at ▾" else "Where they're at ▸", style = MaterialTheme.typography.titleSmall)
-            }
-            androidx.compose.animation.AnimatedVisibility(slidersOpen) { ProfileSliders(id, p.s("attend_pattern"), p.s("path_stage")) }
-            if (p.s("needs_care") == "true") Text("Needs care", color = MaterialTheme.colorScheme.error)
-            DataRequestButton(id)
-            PersonCareLevel(id, isPastor = true, onOpenPerson = onOpenPerson, showBadge = false)
-            if (p.s("archived_at") == null) NotOursButton(repo, id,
-                listOfNotNull(p.s("nickname") ?: p.s("first_name"), p.s("last_name")).joinToString(" "),
-                onDone = { scope.launch { person = runCatching { repo.person(id) }.getOrNull() } })
-            else Text("Hidden: not ours" + (p.s("archive_reason")?.let { r -> " (" + (NOT_OURS.firstOrNull { it.first == r }?.second ?: r) + (p.s("archive_note")?.let { ", $it" } ?: "") + ")" } ?: ""),
-                style = MaterialTheme.typography.bodySmall)
-            LastMetRow(id, onNote = onNote)
-            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (phone != null && p.s("do_not_text") != "true") Button(onClick = {
-                    scope.launch { undo = repo.logContact(id, "sms", "out", "tap_to_text") to "Logged a text"; timelineKey++ }; ctx.openText(phone, null)
-                }) { Text("Text") }
-                if (phone != null) OutlinedButton(onClick = {
-                    scope.launch { undo = repo.logContact(id, "call", "out", "tap_to_call") to "Logged a call"; timelineKey++ }; ctx.openDialer(phone)
-                }) { Text("Call") }
-                OutlinedButton(onClick = { onNote(id) }) { Text("Note") }
-            }
-            // Undo slides in under the buttons and folds away after 15 s.
-            val lastUndo = remember { mutableStateOf<Pair<String, String>?>(null) }.apply { if (undo != null) value = undo }
-            androidx.compose.animation.AnimatedVisibility(undo != null) {
-                val (logId, label) = lastUndo.value ?: ("" to "")
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Text(label, style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = { scope.launch { runCatching { repo.removeContact(logId) }; undo = null; timelineKey++ } }) { Text("Undo") }
-                }
-            }
         }
-        TabRow(selectedTabIndex = tab) {
-            TABS.forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) }) }
-        }
-        when (tab) {
-            0 -> TimelineTab(repo, id, timelineKey)
-            1 -> AboutTab(repo, id)
-            2 -> CareTab(repo, id)
-            else -> PromisesTab(repo, id)
+        item(key = "contact") { ContactSection(id, p, reloadPerson) }
+        item(key = "household") { HouseholdSection(id, p.s("household_id"), onOpenPerson) }
+        item(key = "about") { AboutSections(repo, id, p.s("notes_consent") == "true", reloadPerson) }
+        item(key = "promises") { PromisesSection(repo, id) }
+        item(key = "timeline") { TimelineSection(repo, id, timelineKey) }
+        item(key = "care") {
+            // Opened on purpose: every care read is audited, so scrolling past doesn't read them.
+            var open by rememberSaveable(id) { mutableStateOf(false) }
+            SectionTitle("Care (private)")
+            if (open) CareTab(repo, id)
+            else TextButton(onClick = { open = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Show prayer, pressure points and private notes") }
         }
     }
 }
 
 @Composable
-private fun TimelineTab(repo: Repo, id: String, reloadKey: Int) {
+private fun TimelineSection(repo: Repo, id: String, reloadKey: Int) {
     val scope = rememberCoroutineScope()
     var reload by remember { mutableIntStateOf(0) }
     var items by remember { mutableStateOf<List<TimelineItem>?>(null) }
     var editing by remember { mutableStateOf<TimelineItem?>(null) }
     LaunchedEffect(id, reloadKey, reload) { items = runCatching { repo.timeline(id) }.getOrDefault(emptyList()) }
-    val list = items ?: return Centered { Text("Loading…") }
-    if (list.isEmpty()) return Centered { Text("Nothing yet. Add a note after you talk.") }
-    LazyColumn {
-        item { Text("Your contact logs: swipe left to remove, right to change.", style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
-        items(list) { it ->
+    SectionTitle("Timeline")
+    val list = items ?: return Text("Loading…", Modifier.padding(horizontal = 16.dp))
+    if (list.isEmpty()) return Text("Nothing yet. Texts, calls and notes show up here.", Modifier.padding(horizontal = 16.dp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
+    var all by remember { mutableStateOf(false) }
+    Column {
+        Text("Your contact logs: swipe left to remove, right to change.", style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        (if (all) list else list.take(15)).forEach { it ->
             val row = @Composable { ListItem(overlineContent = { Text("${shortDate(it.at)} · ${it.kind}") }, headlineContent = { Text(it.text) }) }
             if (it.contactId != null && it.mine) {
                 val state = androidx.compose.material3.rememberSwipeToDismissBoxState(confirmValueChange = { v ->
@@ -147,6 +153,7 @@ private fun TimelineTab(repo: Repo, id: String, reloadKey: Int) {
             } else row()
             HorizontalDivider()
         }
+        if (!all && list.size > 15) TextButton(onClick = { all = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Show all ${list.size}") }
     }
     editing?.let { e ->
         androidx.compose.material3.AlertDialog(onDismissRequest = { editing = null },
@@ -160,39 +167,6 @@ private fun TimelineTab(repo: Repo, id: String, reloadKey: Int) {
     }
 }
 
-private val ABOUT = listOf(
-    "relationships" to "Family", "work" to "Work", "life_goals" to "Goals", "dreams" to "Dreams",
-    "bible_reading" to "Bible", "gifts_skills" to "Gifts", "interests" to "Interests", "groups" to "Groups",
-)
-
-private fun aboutLine(table: String, o: JsonObject): String = when (table) {
-    "relationships" -> listOfNotNull(o.s("relation"), o.s("name"), o.s("birthdate")?.let { "b. $it" }).joinToString(" · ")
-    "work" -> listOfNotNull(o.s("job_title"), o.s("employer"), o.s("how_its_going")).joinToString(" · ")
-    "life_goals" -> o.s("goal") ?: ""
-    "dreams" -> o.s("dream") ?: ""
-    "bible_reading" -> o.s("book_or_plan") ?: ""
-    "gifts_skills" -> o.s("skill") ?: ""
-    "interests" -> o.s("interest") ?: ""
-    "groups" -> (o["groups"] as? JsonObject)?.let { g -> listOfNotNull(g.s("name"), o.s("role")).joinToString(" · ") } ?: ""
-    else -> ""
-}
-
-@Composable
-private fun AboutTab(repo: Repo, id: String) {
-    var data by remember { mutableStateOf<Map<String, List<JsonObject>>?>(null) }
-    LaunchedEffect(id) { data = runCatching { repo.about(id) }.getOrDefault(emptyMap()) }
-    val d = data ?: return Centered { Text("Loading…") }
-    LazyColumn {
-        for ((table, title) in ABOUT) {
-            val rows = d[table].orEmpty()
-            if (rows.isEmpty()) continue
-            item { SectionTitle(title) }
-            items(rows) { Text(aboutLine(table, it), modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
-        }
-        if (d.values.all { it.isEmpty() }) item { Centered { Text("Nothing here yet.") } }
-    }
-}
-
 /** Care: prayer, pressure points, private notes. Behind the app lock (own prompt in strict mode, §6); reads are audited. */
 @Composable
 private fun CareTab(repo: Repo, id: String) = SensitiveGate("Prayer, pressure points and private notes", "Open care notes") {
@@ -203,30 +177,31 @@ private fun CareTab(repo: Repo, id: String) = SensitiveGate("Prayer, pressure po
 private fun CareContent(repo: Repo, id: String) {
     var data by remember { mutableStateOf<Map<String, List<JsonObject>>?>(null) }
     LaunchedEffect(id) { data = runCatching { repo.care(id) }.getOrDefault(emptyMap()) }
-    val d = data ?: return Centered { Text("Loading…") }
-    LazyColumn {
-        item { SectionTitle("Prayer") }
-        items(d["read_prayer_requests"].orEmpty()) {
+    val d = data ?: return Text("Loading…", Modifier.padding(horizontal = 16.dp))
+    Column {
+        SectionTitle("Prayer")
+        d["read_prayer_requests"].orEmpty().forEach {
             ListItem(headlineContent = { Text(it.s("request") ?: "") },
                 supportingContent = { Text(listOfNotNull(it.s("status"), it.s("check_back_on")?.let { c -> "check back $c" }).joinToString(" · ")) })
         }
-        item { SectionTitle("Pressure points") }
-        items(d["read_pressure_points"].orEmpty()) { ListItem(headlineContent = { Text(it.s("description") ?: "") }) }
-        item { SectionTitle("Private notes") }
-        items(d["read_private_notes"].orEmpty()) { ListItem(overlineContent = { Text(shortDate(it.s("created_at"))) }, headlineContent = { Text(it.s("body") ?: "") }) }
+        SectionTitle("Pressure points")
+        d["read_pressure_points"].orEmpty().forEach { ListItem(headlineContent = { Text(it.s("description") ?: "") }) }
+        SectionTitle("Private notes")
+        d["read_private_notes"].orEmpty().forEach { ListItem(overlineContent = { Text(shortDate(it.s("created_at"))) }, headlineContent = { Text(it.s("body") ?: "") }) }
     }
 }
 
 @Composable
-private fun PromisesTab(repo: Repo, id: String) {
+private fun PromisesSection(repo: Repo, id: String) {
     val scope = rememberCoroutineScope()
     var reload by remember { mutableIntStateOf(0) }
     var list by remember { mutableStateOf<List<JsonObject>?>(null) }
     LaunchedEffect(id, reload) { list = runCatching { repo.promises(id) }.getOrDefault(emptyList()) }
-    val l = list ?: return Centered { Text("Loading…") }
-    if (l.isEmpty()) return Centered { Text("No promises.") }
-    LazyColumn {
-        items(l) { pr ->
+    val l = list ?: return
+    if (l.isEmpty()) return
+    SectionTitle("Promises")
+    Column {
+        l.forEach { pr ->
             ListItem(headlineContent = { Text(pr.s("promise") ?: "") },
                 supportingContent = { Text(listOfNotNull(pr.s("status"), pr.s("due_on")?.let { "due $it" }).joinToString(" · ")) },
                 trailingContent = {
