@@ -10,7 +10,9 @@ import { checkEmail, checkStageLine } from "../_shared/comms.ts";
 export class ToolError extends Error {}
 type Args = Record<string, unknown>;
 interface Caller { pastorId: string; churchId: string; name: string; role?: string }
-export interface Deps { pcoFetch?: FetchFn; pcoCreds?: PcoCreds; calFetch?: (url: string) => Promise<string> }
+/** Muse photos: copy one image into the private signal-photos bucket; delete files no longer referenced. */
+export interface PhotoStore { save(churchId: string, url: string): Promise<string>; remove(paths: string[]): Promise<void> }
+export interface Deps { pcoFetch?: FetchFn; pcoCreds?: PcoCreds; calFetch?: (url: string) => Promise<string>; photos?: PhotoStore }
 export interface Tool {
   name: string;
   description: string;
@@ -2032,7 +2034,7 @@ const signalTools: Tool[] = [
     name: "list_pending_signals",
     description: "Life events Muse noticed (who, type, date, link), waiting for the admin to confirm the person. Suggest who it is; confirm only after the pastor agrees.",
     inputSchema: obj({}), annotations: { readOnlyHint: true },
-    run: async (tx) => tx`select s.id, s.name, s.event_type, s.event_date, s.source_url,
+    run: async (tx) => tx`select s.id, s.name, s.event_type, s.event_date, s.source_url, s.photo_path is not null as has_photo,
         concat_ws(' ', p.first_name, p.last_name) as suggested_person, s.created_at
       from pending_signals s left join people p on p.id = s.suggested_person_id where s.status = 'pending' order by s.created_at`,
   },

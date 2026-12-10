@@ -3,7 +3,7 @@
 // query inside a transaction as that pastor (role authenticated + JWT claims),
 // so Postgres RLS decides what Claude can see — exactly what the pastor can see.
 import type { Sql, TransactionSql } from "npm:postgres@3.4.7";
-import { canUse, FAMILY_ROLES, PASTOR_ROLES, tools, ToolError, type Deps } from "./tools.ts";
+import { canUse, FAMILY_ROLES, PASTOR_ROLES, tools, ToolError, type Deps, type PhotoStore } from "./tools.ts";
 
 // Changes whenever the tool set changes, so Claude sees a new server version and reloads the list.
 export const SERVER_VERSION = `0.2.${tools.length}-${[...tools.map((t) => t.name).join(",")].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7).toString(36)}`;
@@ -93,7 +93,8 @@ export function makeHandler(sql: Sql, deps: Deps = {}) {
 
     const caller = await authenticate(sql, tokenFrom(req));
     if (!caller) return json(rpcError(null, -32001, "Unauthorized"), 401, { "www-authenticate": "Bearer" });
-    if (caller.role === "muse") return await museRequest(sql, caller, req);
+    if (deps.photos) sweepPhotos(sql, deps.photos);   // background: deletes photos of dismissed signals / deleted people
+    if (caller.role === "muse") return await museRequest(sql, caller, req, deps);
     if (![...PASTOR_ROLES, ...FAMILY_ROLES].includes(caller.role)) {
       return json(rpcError(null, -32001, "This connector is for pastors only"), 403);
     }
@@ -159,10 +160,22 @@ export const MUSE_TOOL = {
   description: "Tell Freeway Care's pastors about a life event someone shared publicly: who, what kind, when, and a link. Never send post text or messages. A pastor confirms the person before it's used.",
   inputSchema: { type: "object", additionalProperties: false, required: ["name", "event_type"], properties: {
     name: { type: "string", description: "Full name as shown" }, event_type: { type: "string", enum: SIGNAL_TYPES },
-    event_date: { type: "string", description: "YYYY-MM-DD" }, source_url: { type: "string", description: "https link to the post" } } },
+    event_date: { type: "string", description: "YYYY-MM-DD" }, source_url: { type: "string", description: "https link to the post" },
+    photo_url: { type: "string", description: "Optional https link to ONE photo from the post (jpeg/png/webp, max 5 MB). It is copied privately for the pastors." } } },
 };
 
-async function museRequest(sql: Sql, caller: Caller, req: Request): Promise<Response> {
+let sweeping = false;
+async function sweepPhotos(sql: Sql, photos: PhotoStore) {
+  if (sweeping) return;
+  sweeping = true;
+  try {
+    const rows = await sql`select orphan_signal_photos() as p`;
+    if (rows.length) await photos.remove(rows.map((r) => r.p as string));
+  } catch (e) { console.error("photo sweep", (e as Error).message); }
+  finally { sweeping = false; }
+}
+
+async function museRequest(sql: Sql, caller: Caller, req: Request, deps: Deps): Promise<Response> {
   let msg: Json;
   try { msg = await req.json(); } catch { return json(rpcError(null, -32700, "Parse error"), 400); }
   const { id, method, params } = msg as { id?: unknown; method?: string; params?: Json };
@@ -181,13 +194,22 @@ async function museRequest(sql: Sql, caller: Caller, req: Request): Promise<Resp
   const type = String(a.event_type ?? "");
   const date = typeof a.event_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(a.event_date) ? a.event_date : null;
   const url = typeof a.source_url === "string" && /^https:\/\//.test(a.source_url) ? a.source_url.slice(0, 500) : null;
-  const extra = Object.keys(a).filter((k) => !["name", "event_type", "event_date", "source_url"].includes(k));
+  const photoUrl = typeof a.photo_url === "string" && /^https:\/\//.test(a.photo_url) ? a.photo_url : null;
+  const extra = Object.keys(a).filter((k) => !["name", "event_type", "event_date", "source_url", "photo_url"].includes(k));
   const err = (t: string) => json(rpcResult(id, { content: [{ type: "text", text: t }], isError: true }));
-  if (extra.length) return err(`Only name, event_type, event_date, source_url are accepted (got ${extra.join(", ")}).`);
+  if (extra.length) return err(`Only name, event_type, event_date, source_url, photo_url are accepted (got ${extra.join(", ")}).`);
   if (name.length < 2 || name.length > 80) return err("name: 2–80 characters.");
   if (!SIGNAL_TYPES.includes(type)) return err(`event_type must be one of: ${SIGNAL_TYPES.join(", ")}`);
+  let photo: string | null = null, photoNote = "";
+  if (photoUrl && deps.photos) {
+    try { photo = await deps.photos.save(caller.churchId, photoUrl); }
+    catch (e) { photoNote = ` Photo not saved: ${(e as Error).message}`; }
+  }
   try {
-    await sql`select muse_add_signal(${caller.churchId}, ${name}, ${type}, ${date}::date, ${url})`;
-  } catch (e) { return err(`Not saved: ${(e as Error).message}`); }
-  return json(rpcResult(id, { content: [{ type: "text", text: "Saved for a pastor to confirm." }] }));
+    await sql`select muse_add_signal(${caller.churchId}, ${name}, ${type}, ${date}::date, ${url}, ${photo})`;
+  } catch (e) {
+    if (photo && deps.photos) await deps.photos.remove([photo]).catch(() => {});
+    return err(`Not saved: ${(e as Error).message}`);
+  }
+  return json(rpcResult(id, { content: [{ type: "text", text: `Saved for a pastor to confirm.${photo ? " Photo saved." : ""}${photoNote}` }] }));
 }

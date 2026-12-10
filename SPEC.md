@@ -760,7 +760,7 @@ Claude never writes vibe checks. A vibe is a human tap.
 | **Block Scheduling board** | via Claude | Claude reads Freeway Care and writes to the board through both connectors (e.g. today's 3, promise due dates). No app-to-board code needed. |
 | **Google Calendar** | Calendar → app | Meetings with a person's name/email auto-log an `in_person` contact after the event |
 | **Claude** | MCP (§11) | Picks, parsing, drafting, search, summaries |
-| **Muse (Meta)** | Muse → app, write-only | `add_signal` → `life_events` (who + type + date + link). No post text, no DMs. Approval on in Muse. |
+| **Muse (Meta)** | Muse → app, write-only | `add_signal` → `life_events` (who + type + date + link + optionally ONE photo from the post). No post text, no DMs. Approval on in Muse. Photos (Roy, 2026-12-10): copied into the private `signal-photos` bucket (no public URL), visible to pastoral staff only, deleted when the signal is dismissed or the person/life event is deleted. Never exported or sent anywhere. |
 | **Church texting service** (Twilio, separate project) | shared `people` table | Broadcast opt-ins and replies appear on the timeline as church-channel events |
 
 ---
@@ -1160,12 +1160,12 @@ One token per pastor; Claude acts as that pastor and sees only what they can see
 ### `muse_signal` token
 | Tool | Access |
 |---|---|
-| `add_signal(name, event_type, event_date, source_url)` | write-only into `pending_signals` → admin confirms person match → becomes `life_events` |
+| `add_signal(name, event_type, event_date, source_url, photo_url?)` | write-only into `pending_signals` → admin confirms person match → becomes `life_events` (photo copied privately; deleted on dismiss) |
 
 ### `muse_signal` token
 | Tool | Access |
 |---|---|
-| `add_signal(name, event_type, event_date, source_url)` | write-only to a `pending_signals` queue → admin confirms the person match → becomes `life_events` |
+| `add_signal(name, event_type, event_date, source_url, photo_url?)` | write-only to a `pending_signals` queue → admin confirms the person match → becomes `life_events` (photo copied privately; deleted on dismiss) |
 
 ---
 
