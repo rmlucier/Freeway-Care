@@ -194,6 +194,16 @@ Deno.test("rough age: a guess is a minor's age, never a birthday", async () => {
   } finally { await sql`update people set birthdate = '1990-04-04', estimated_birthdate = null where id = ${gary}`; }
 });
 
+Deno.test("flags sent as text are honored, unclear ones refused", async () => {
+  const ollie = "00000000-0000-0000-0000-000000000013";
+  try {
+    const r = await call("roy", "update_person", { person: ollie, exclude_from_care: "true", confirmed: true });
+    assert(!r.isError, r.text);
+    assertEquals((await sql`select exclude_from_care as x from people where id = ${ollie}`)[0].x, true);
+    assert((await call("roy", "update_person", { person: ollie, do_not_text: "yep" })).isError);
+  } finally { await sql`update people set exclude_from_care = false where id = ${ollie}`; }
+});
+
 Deno.test("care_pool_summary counts people", async () => {
   const r = await call("roy", "care_pool_summary");
   assert(!r.isError && r.data.in_pool > 0, r.text);
