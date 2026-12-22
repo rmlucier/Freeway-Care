@@ -50,7 +50,13 @@ function oneOf<T extends string>(a: Args, k: string, allowed: readonly T[], requ
   if (v !== null && !allowed.includes(v as T)) throw new ToolError(`"${k}" must be one of: ${allowed.join(", ")}.`);
   return v as T | null;
 }
-function bool(a: Args, k: string): boolean { return a[k] === true; }
+/** Clients with a cached tool list can send new flags as text ("true"). Anything unclear is refused, never read as false. */
+function bool(a: Args, k: string): boolean {
+  const v = a[k];
+  if (v === true || v === "true") return true;
+  if (v === undefined || v === null || v === false || v === "false") return false;
+  throw new ToolError(`${k} must be true or false.`);
+}
 
 const PRAYER_CATEGORIES = ["health", "work", "family", "finances", "faith", "relationships", "grief", "other"] as const;
 const P = { type: "string", description: "Person's name (\"Dave Demo\", \"Dave\") or id" };
