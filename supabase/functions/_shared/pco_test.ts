@@ -130,6 +130,18 @@ Deno.test("pastor edit + PCO change → conflict, pastor value kept; resolve tak
   assertEquals((await person("T1")).email, "adam.pco@example.test");
 });
 
+Deno.test("a rough age gives way to PCO's real birthday, no conflict", async () => {
+  await syncPco(sql, CH, creds, fake);
+  const was = pco[0].birthdate;
+  await sql`update people set birthdate = '2022-06-22', estimated_birthdate = '2022-06-22' where pco_id = 'T1'`;
+  pco[0].birthdate = "2022-03-05";
+  try {
+    const r = await syncPco(sql, CH, creds, fake);
+    assertEquals([r.updated, r.conflicts], [1, 0]);
+    assertEquals((await sql`select birthdate::text as b from people where pco_id = 'T1'`)[0].b, "2022-03-05");
+  } finally { pco[0].birthdate = was; }
+});
+
 Deno.test("pastor edit with PCO unchanged is left alone on every sync", async () => {
   await syncPco(sql, CH, creds, fake);
   await sql`update people set nickname = 'Ace' where pco_id = 'T1'`;

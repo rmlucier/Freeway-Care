@@ -173,11 +173,30 @@ Deno.test("today: waiting people pinned, picks stable for the day, never under-1
   const pinned = a.data.items.filter((i: { section: string }) => i.section === "pinned").map((i: { name: string }) => i.name);
   assert(pinned.includes("Dave Demo"), JSON.stringify(a.data));
   const picks = a.data.items.filter((i: { section: string }) => i.section === "today");
-  assert(picks.length <= 3);
+  const [{ monday }] = await sql`select extract(isodow from now() at time zone 'America/Detroit') = 1 as monday`;
+  assert(monday || picks.length <= 3);   // Mondays list everyone (supabase/tests/monday_test.sql)
   assert(!a.data.items.some((i: { name: string }) => i.name.startsWith("Penny")));
   const b = await call("roy", "get_today");
   assertEquals(JSON.stringify(b.data.items), JSON.stringify(a.data.items), "same list on reopen");
   await sql`delete from daily_picks`;
+});
+
+Deno.test("rough age: a guess is a minor's age, never a birthday", async () => {
+  const gary = "00000000-0000-0000-0000-000000000010";
+  await sql`update people set birthdate = null where id = ${gary}`;
+  try {
+    const r = await call("roy", "update_person", { person: "Gary Guest", rough_age: 4 });
+    assert(!r.isError, r.text);
+    const p = await call("roy", "get_person", { person: gary, include_care: false });
+    assertEquals([p.data.basics.age, p.data.basics.age_is_estimate, p.data.basics.birthdate], [4, true, null], p.text);
+    const real = await call("roy", "update_person", { person: "Mark Mockup", rough_age: 4 });
+    assert(real.isError, "a real birthday is never overwritten");
+  } finally { await sql`update people set birthdate = '1990-04-04', estimated_birthdate = null where id = ${gary}`; }
+});
+
+Deno.test("care_pool_summary counts people", async () => {
+  const r = await call("roy", "care_pool_summary");
+  assert(!r.isError && r.data.in_pool > 0, r.text);
 });
 
 Deno.test("set_daily_picks rejects robotic openers and saves good ones", async () => {
