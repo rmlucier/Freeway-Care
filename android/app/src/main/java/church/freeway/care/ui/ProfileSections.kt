@@ -67,10 +67,12 @@ fun ContactSection(id: String, p: JsonObject, onChanged: () -> Unit) {
     val ctx = LocalContext.current
     val edit = remember { ProfileEdit(ctx) }
     var open by remember { mutableStateOf<F?>(null) }
+    val guess = ProfileEdit.roughAge(p.s("birthdate"), p.s("estimated_birthdate"))   // never shown as a real birthday
+    val birthday = if (guess == null) ProfileEdit.showDate(p.s("birthdate")) else null
     val rows = listOf(
         F("phone_e164", "Phone", KeyboardType.Phone) to p.s("phone_e164")?.let(::prettyPhone),
         F("email", "Email", KeyboardType.Email) to p.s("email"),
-        F("birthdate", "Birthday", date = true) to ProfileEdit.showDate(p.s("birthdate")),
+        F("birthdate", "Birthday", date = true) to (birthday ?: guess?.let { "About $it (a guess)" }),
         F("nickname", "Goes by") to p.s("nickname"),
         F("first_name", "First name") to p.s("first_name"),
         F("last_name", "Last name") to p.s("last_name"),
@@ -82,7 +84,7 @@ fun ContactSection(id: String, p: JsonObject, onChanged: () -> Unit) {
             modifier = Modifier.clickable { open = f })
     }
     open?.let { f ->
-        EditDialog(f.label, listOf(f), mapOf(f.col to (if (f.date) ProfileEdit.showDate(p.s(f.col)) else p.s(f.col))), onDismiss = { open = null }) { v ->
+        EditDialog(f.label, listOf(f), mapOf(f.col to (if (f.date) birthday else p.s(f.col))), onDismiss = { open = null }) { v ->
             edit.setBasic(id, f.col, v[f.col] ?: "").also { if (it == null) onChanged() }
         }
     }

@@ -170,7 +170,10 @@ export async function syncPco(sql: Sql, churchId: string, creds: PcoCreds, fetch
             if (f in last && incoming === last[f]) continue;          // PCO unchanged → pastor's value stands
             snapshot[f] = incoming;
             if (app === incoming) continue;                          // already the same
-            const pastorEdited = f in last ? app !== last[f] : app !== null;
+            // A rough age ("he's like 4") is a placeholder: PCO's real birthday replaces it without a conflict.
+            const guess = f === "birthdate" && cur.estimated_birthdate !== null
+              && String(cur.birthdate) === String(cur.estimated_birthdate);
+            const pastorEdited = !guess && (f in last ? app !== last[f] : app !== null);
             if (!pastorEdited) {
               set[f] = incoming;
             } else {

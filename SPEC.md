@@ -711,6 +711,8 @@ Claude never writes vibe checks. A vibe is a human tap.
    - *Waiting on you:* people who replied, oldest first.
    - *Today:* up to 3 cards. Each: photo, name, one-line reason, suggested opener, **Text** / **Call**, swipe to skip or snooze.
    - Tap Text → logs `contact_events` → opens Google Messages to the right thread with the opener prefilled. Tap Call → logs and dials.
+   - **Mondays list everyone** (Roy, 2026-12-22): every person in the pastor's care pool, due or not, instead of up to 3. Text, call or skip takes him off; anyone already contacted that day or snoozed past it is left out. A rest day still means no list. Days follow the church's time zone.
+   - **Adjust** on every card: the profile sliders, plus a rough age ("about 4") for someone with no birthday on file. Under 16 comes off the list. A rough age counts for every age rule, is never shown or used as a birthday, and gives way to a real one from PCO or the profile.
    - Nothing else on this screen.
 2. **Quick note** (bottom-center button + home-screen widget)
    - Pick a person (or it's prefilled from the card you just tapped) → one text box → type or use the keyboard's voice-to-text → Save. Lands as a timeline note.
@@ -1177,7 +1179,7 @@ One token per pastor; Claude acts as that pastor and sees only what they can see
 ## 12. Claude behaviors
 
 ### Daily picks (6:00, per pastor, on Mac 2)
-Order: waiting replies (pinned) → promises due → prayer check-backs → birthdays/anniversaries → unacknowledged life events → missed Sundays → most overdue vs rhythm → stale field worth asking about. Max 3 plus pinned. Never the same person two days running unless they're waiting. Respect snoozes and `do_not_text`.
+Order: waiting replies (pinned) → promises due → prayer check-backs → birthdays/anniversaries → unacknowledged life events → missed Sundays → most overdue vs rhythm → stale field worth asking about. Max 3 plus pinned, except Mondays, when the app adds everyone in the care pool. Never the same person two days running unless they're waiting or were left untouched on Monday's list. Respect snoozes and `do_not_text`.
 
 ### Openers
 Follow the pastor's voice profile and §12a. Under 160 chars. Usually a question. Match closeness. Use only true, non-sensitive context. Stale fields are good openers ("Still in Romans? What's stood out?"). Never mention sensitive content, even gently by name.

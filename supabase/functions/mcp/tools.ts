@@ -117,6 +117,10 @@ const readTools: Tool[] = [
         select p.*, h.name as household, ap.name as assigned_pastor_name, age_years(p.birthdate) as age
         from people p left join households h on h.id = p.household_id left join pastors ap on ap.id = p.assigned_pastor
         where p.id = ${p.id}`;
+      // A rough age is stored as a birthdate; never hand it out as a real birthday.
+      basics.age_is_estimate = basics.estimated_birthdate !== null && String(basics.birthdate) === String(basics.estimated_birthdate);
+      if (basics.age_is_estimate) basics.birthdate = null;
+      delete basics.estimated_birthdate;
       const care = a.include_care !== false;
       const out: Record<string, unknown> = {
         basics,
@@ -166,7 +170,7 @@ const readTools: Tool[] = [
           select p.id, concat_ws(' ', p.first_name, p.last_name) as name, p.status, p.do_not_text, p.needs_care,
                  max(c.occurred_at) filter (where c.direction = 'out') as last_out,
                  max(c.occurred_at) filter (where c.direction = 'in') as last_in,
-                 p.birthdate
+                 p.birthdate, p.estimated_birthdate
           from people p left join contact_events c on c.person_id = p.id
           where in_care_pool(p)
             and (not ${mine} or p.assigned_pastor = ${c.pastorId})
@@ -178,7 +182,7 @@ const readTools: Tool[] = [
                case when s.last_in is not null and s.last_out is not null
                     then (current_date - least(s.last_in, s.last_out)::date) end as days_since_conversation,
                (select count(*) from promises pr where pr.person_id = s.id and pr.status = 'open')::int as open_promises,
-               coalesce(next_occurrence(s.birthdate) - current_date <= 14, false) as birthday_soon
+               coalesce(next_occurrence(nullif(s.birthdate, s.estimated_birthdate)) - current_date <= 14, false) as birthday_soon
         from s
         order by s.needs_care desc, waiting_on_you desc, days_since_conversation desc nulls first
         limit ${limit}`;
@@ -283,7 +287,7 @@ const writeTools: Tool[] = [
   },
   {
     name: "update_person",
-    description: "Change basics on one person: path_stage, next_step, closeness, rhythm_days, preferred_channel, nickname, do_not_text. Changing status or needs_care needs confirmed=true after the pastor says yes. Assignment changes are admin-only in the app.",
+    description: "Change basics on one person: path_stage, next_step, closeness, rhythm_days, preferred_channel, nickname, do_not_text, exclude_from_care (true for the pastor's own record, their household or staff: off every care list), rough_age (a guess in years for a child with no birthday on file, 0 to 17; never guess it yourself). Changing status, needs_care or exclude_from_care needs confirmed=true after the pastor says yes. Assignment changes are admin-only in the app.",
     inputSchema: obj({
       person: P,
       path_stage: { type: "string", enum: ["guest", "connect", "cultivate", "contribute", "lead"] },
@@ -293,15 +297,17 @@ const writeTools: Tool[] = [
       preferred_channel: { type: "string", enum: ["text", "call", "in_person", "email"] },
       nickname: { type: "string" },
       do_not_text: { type: "boolean" },
+      rough_age: { type: "integer", minimum: 0, maximum: 17 },
+      exclude_from_care: { type: "boolean" },
       status: { type: "string", enum: ["guest", "regular", "member", "edges", "moved", "left", "deceased"] },
       needs_care: { type: "boolean" },
       needs_care_note: { type: "string" },
-      confirmed: { type: "boolean", description: "Required for status or needs_care changes" },
+      confirmed: { type: "boolean", description: "Required for status, needs_care or exclude_from_care changes" },
     }, ["person"]),
     run: async (tx, a) => {
       const p = await person(tx, str(a, "person"));
-      if ((a.status !== undefined || a.needs_care !== undefined) && !bool(a, "confirmed")) {
-        throw new ToolError("Status and needs_care changes need the pastor's yes. Ask, then call again with confirmed=true.");
+      if ((a.status !== undefined || a.needs_care !== undefined || a.exclude_from_care !== undefined) && !bool(a, "confirmed")) {
+        throw new ToolError("Status, needs_care and exclude_from_care changes need the pastor's yes. Ask, then call again with confirmed=true.");
       }
       const set: Record<string, unknown> = {};
       for (const k of ["path_stage", "next_step", "closeness", "preferred_channel", "nickname", "status", "needs_care_note"]) {
@@ -309,14 +315,19 @@ const writeTools: Tool[] = [
       }
       if (a.rhythm_days !== undefined) set.rhythm_days = Number(a.rhythm_days);
       if (a.do_not_text !== undefined) set.do_not_text = bool(a, "do_not_text");
+      if (a.exclude_from_care !== undefined) set.exclude_from_care = bool(a, "exclude_from_care");
       if (a.needs_care !== undefined) {
         set.needs_care = bool(a, "needs_care");
         set.needs_care_since = bool(a, "needs_care") ? new Date() : null;
       }
-      if (!Object.keys(set).length) throw new ToolError("Nothing to change.");
-      const r = await tx`update people set ${tx(set)} where id = ${p.id} returning id`;
-      if (!r.length) throw new ToolError("Not allowed to change this person.");
-      return { updated: p.name, fields: Object.keys(set) };
+      const age = a.rough_age === undefined ? undefined : Number(a.rough_age);
+      if (!Object.keys(set).length && age === undefined) throw new ToolError("Nothing to change.");
+      if (Object.keys(set).length) {
+        const r = await tx`update people set ${tx(set)} where id = ${p.id} returning id`;
+        if (!r.length) throw new ToolError("Not allowed to change this person.");
+      }
+      if (age !== undefined) await tx`select set_rough_age(${p.id}, ${age})`;
+      return { updated: p.name, fields: [...Object.keys(set), ...(age === undefined ? [] : ["rough_age"])] };
     },
   },
   {
@@ -657,7 +668,7 @@ const attendanceTools: Tool[] = [
       select count(*)::int as all_people,
              count(*) filter (where in_care_pool(p))::int as in_pool,
              count(*) filter (where in_care_pool(p) and (p.birthdate is null or age_years(p.birthdate) >= 18))::int as adults_in_pool,
-             count(*) filter (where exists (select 1 from attendance a where a.person_id = p.id and a.service_date >= current_date - 56)))::int as attended_8_weeks,
+             count(*) filter (where exists (select 1 from attendance a where a.person_id = p.id and a.service_date >= current_date - 56))::int as attended_8_weeks,
              count(*) filter (where exists (select 1 from group_members gm join groups g on g.id = gm.group_id where gm.person_id = p.id and not g.archived and g.kind = 'serve_team'))::int as on_serve_team,
              count(*) filter (where exists (select 1 from group_members gm join groups g on g.id = gm.group_id where gm.person_id = p.id and not g.archived and g.kind <> 'serve_team'))::int as in_group,
              count(*) filter (where p.care_confirmed_at is not null)::int as confirmed_by_pastor,
@@ -714,7 +725,7 @@ async function draftCheck(tx: TransactionSql, text: string, kind: "opener" | "ba
 const todayTools: Tool[] = [
   {
     name: "get_today",
-    description: "The pastor's Today list: pinned (needs care, replied and waiting) plus up to 3 picks with the reason for each and whether to text or call. Same list the app shows. Picks are fixed for the day once made.",
+    description: "The pastor's Today list: pinned (needs care, replied and waiting) plus up to 3 picks with the reason for each and whether to text or call. On Mondays: everyone in the pastor's care pool instead of 3. Same list the app shows. Picks are fixed for the day once made.",
     inputSchema: obj({}),
     run: async (tx) => {
       const rest = (await tx`select pastor_resting() as r`)[0].r;
@@ -2030,12 +2041,17 @@ const integrationTools: Tool[] = [
     inputSchema: obj({}),
     run: async (tx, _a, c) => {
       const today = new Date().toISOString().slice(0, 10);
-      const picks = await tx`select name, reason, suggest from get_today() where name is not null`;
+      const all = await tx`select name, reason, suggest, section from get_today() where name is not null`;
+      // Monday's full list is one board item, not twenty.
+      const listed = all.filter((r) => r.section === "today");
+      const full = listed.length > 5;
+      const picks = full ? all.filter((r) => r.section !== "today") : all;
       const promises = await tx`select concat_ws(' ', coalesce(p.nickname, p.first_name), p.last_name) as person, pr.promise, pr.due_on
                                 from promises pr join people p on p.id = pr.person_id
                                 where pr.author_pastor = ${c.pastorId} and pr.status = 'open' and pr.due_on <= current_date + 7 order by pr.due_on`;
       return [
         ...picks.map((r) => ({ title: `${r.suggest === "call" ? "Call" : "Text"} ${r.name}`, notes: r.reason, dueDate: today, realm: "church", type: "task" })),
+        ...(full ? [{ title: `Check in with everyone (${listed.length})`, notes: listed.map((r) => r.name).join(", "), dueDate: today, realm: "church", type: "task" }] : []),
         ...promises.map((r) => ({ title: `${r.promise} (${r.person})`, notes: "Promise from Freeway Care", dueDate: r.due_on, realm: "church", type: "task" })),
       ];
     },

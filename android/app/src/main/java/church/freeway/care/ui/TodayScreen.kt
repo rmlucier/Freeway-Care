@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -105,6 +106,7 @@ private fun TodayCard(item: JsonObject, pinned: Boolean, repo: Repo, onOpenPerso
     var phone by remember { mutableStateOf<String?>(null) }
     var doNotText by remember { mutableStateOf(false) }
     var photo by remember { mutableStateOf<String?>(null) }
+    var adjusting by rememberSaveable(id) { mutableStateOf(false) }
     LaunchedEffect(id) { ctx.app.db.people().get(id)?.let { phone = it.phoneE164; doNotText = it.doNotText; photo = it.photoUrl } }
     val name = item.s("name") ?: ""
     // Whole card opens the person: one tap instead of hunting for the name.
@@ -112,11 +114,13 @@ private fun TodayCard(item: JsonObject, pinned: Boolean, repo: Repo, onOpenPerso
         Column(Modifier.padding(Space.l)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
                 Avatar(photo, name, 40, Modifier.shared("avatar-$id"))
-                Column {
+                Column(Modifier.weight(1f)) {
                     Text(name, style = MaterialTheme.typography.titleMedium)
                     Text(item.s("reason") ?: "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                TextButton(onClick = { adjusting = !adjusting }) { Text(if (adjusting) "Done" else "Adjust") }
             }
+            if (adjusting) AdjustPanel(id, changed)
             item.s("opener")?.let {
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = MaterialTheme.shapes.small,
                     modifier = Modifier.fillMaxWidth().padding(top = Space.m)) {

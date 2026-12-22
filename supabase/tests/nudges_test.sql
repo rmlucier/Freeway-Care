@@ -30,7 +30,7 @@ select pg_temp.check(exists (select 1 from my_nudges() where kind = 'promise' an
 insert into contact_events (person_id, pastor_id, channel, direction, source) values (:frank, :roy, 'sms', 'out', 'waiting_cleared');
 select pg_temp.check(not exists (select 1 from my_nudges() where person_id = :frank::uuid), 'Replied ✓ clears the waiting nudge');
 
-insert into pastor_rest (church_id, pastor_id, weekday) values ('00000000-0000-0000-0000-00000000c001', :roy, extract(dow from current_date)::int);
+insert into pastor_rest (church_id, pastor_id, weekday) values ('00000000-0000-0000-0000-00000000c001', :roy, extract(dow from church_today())::int);
 select pg_temp.check((select count(*) from my_nudges()) = 0, 'rest day: no nudges');
 select pg_temp.check((select count(*) from get_today() where section = 'today') = 0, 'rest day: no picks');
 delete from pastor_rest;

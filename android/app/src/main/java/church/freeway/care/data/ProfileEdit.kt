@@ -6,6 +6,7 @@ import church.freeway.care.capture.PhoneMatch
 import church.freeway.care.sync.SyncScheduler
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -33,6 +34,12 @@ class ProfileEdit(private val ctx: Context) {
         sb.from("people").update(buildJsonObject { put(field, value) }) { filter { eq("id", id) } }
         SyncScheduler.syncNow(ctx)   // a new phone starts matching texts and calls once the phone copy updates
         return null
+    }
+
+    /** "He's like 4": a guess for a child with no birthday on file (0–17). Null clears it. The database refuses to replace a real one. */
+    suspend fun setRoughAge(id: String, age: Int?) {
+        sb.postgrest.rpc("set_rough_age", buildJsonObject { put("p_person", id); put("p_age", age) })
+        SyncScheduler.syncNow(ctx)
     }
 
     suspend fun household(householdId: String, except: String): List<JsonObject> =
@@ -69,6 +76,12 @@ class ProfileEdit(private val ctx: Context) {
             val t = s.trim()
             return runCatching { LocalDate.parse(t).toString() }.getOrNull()
                 ?: runCatching { LocalDate.parse(t.replace('-', '/'), US).toString() }.getOrNull()
+        }
+
+        /** The guessed age, or null when the birthday is real or missing. A guess is stored in both columns. */
+        fun roughAge(birthdate: String?, estimate: String?, today: LocalDate = LocalDate.now()): Int? {
+            if (birthdate == null || birthdate.take(10) != estimate?.take(10)) return null
+            return runCatching { java.time.Period.between(LocalDate.parse(birthdate.take(10)), today).years }.getOrNull()
         }
 
         /** "1980-03-14" → "3/14/1980" for display. */
