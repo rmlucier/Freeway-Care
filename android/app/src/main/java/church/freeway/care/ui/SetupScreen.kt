@@ -56,16 +56,16 @@ fun SetupScreen(isStaff: Boolean, onSignOut: () -> Unit, isFamily: Boolean = fal
         HorizontalDivider()
         if (!isStaff) {
             SectionTitle("Notice who texts you")
-            Item("Incoming texts", "Who texted and when, from Messages notifications (SMS and RCS). Never the message. Group chats are ignored.",
+            Item("Incoming texts", "Who texted and when, from Messages notifications (SMS and RCS). This phone also checks for words like hospital, hurt or died, and keeps only the topic. The message is never saved or sent.",
                 listenerOn) { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             Item("Calls", "Calls with people in Freeway Care (number, direction, time). Other calls are skipped.",
                 callsOn) { perms.launch(Manifest.permission.READ_CALL_LOG) }
             Item("Contacts", "Matches a name in a text notification to the right person. Contacts are read on the phone and never uploaded.",
                 contactsOn) { perms.launch(Manifest.permission.READ_CONTACTS) }
-            Text("Texts you send straight from Messages aren't seen. Tap Replied ✓ on a waiting card to clear it.",
+            Text("Texts you send straight from Messages aren't seen. Tap Talked ✓ on the card to mark that person done for the week.",
                 modifier = Modifier.padding(16.dp))
             if (android.os.Build.VERSION.SDK_INT >= 33) Item("Reminders",
-                "7am Today list, a nudge when someone has waited 20 hours, promises due, Sunday 1pm check-in. Nothing else, no badges.",
+                "7am Today list, promises due, Sunday 1pm check-in. Nothing else, no badges.",
                 Capture.granted(ctx, Manifest.permission.POST_NOTIFICATIONS).also { tick }) { perms.launch(Manifest.permission.POST_NOTIFICATIONS) }
             HorizontalDivider()
             RestSettings()

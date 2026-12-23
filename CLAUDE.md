@@ -11,7 +11,7 @@ Read `SPEC.md` before any work. Start every session in plan mode. Build in the o
 
 ## Product rules that the code must enforce (SPEC.md §2)
 - Claude never sends a text. Every send needs a human approval.
-- No message bodies are read or stored. Ever. Notification listener keeps sender + time only.
+- No message bodies are stored, sent off the phone, or logged. Ever. The notification listener keeps sender + time, and checks the text in memory against `CareWords` to keep a topic only (Roy, 2026-12-23).
 - No giving data. Ever.
 - Exactly two ratings exist: Care Level (§8b) and Connectedness ring (§8c). Pastors/staff only, always with reasons, never shown to the person, never in texts, emails, drafts, or exports.
 - A thread with a minor must include a parent (enforced in the database). Under-16s are never thread members.

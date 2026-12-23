@@ -92,10 +92,13 @@ fun TodayScreen(onOpenPerson: (String) -> Unit, onNote: (String) -> Unit, onSumm
         else -> LazyColumn(Modifier.padding(horizontal = Space.m), contentPadding = PaddingValues(bottom = 88.dp)) {
             val pinned = list.filter { it.s("section") == "pinned" }
             val today = list.filter { it.s("section") == "today" }
-            if (pinned.isNotEmpty()) item(key = "h-pinned") { SectionTitle("Waiting on you") }
+            if (pinned.isNotEmpty()) item(key = "h-pinned") { SectionTitle("Needs extra care") }
             itemsIndexed(pinned, key = { _, r -> "p" + r.s("person_id") }) { i, r ->
-                Box(Modifier.animateItem().enterAnim(i)) { SwipeOff(swipe, r.s("person_id") ?: "", r.s("name") ?: "") {
-                    TodayCard(r, pinned = true, repo, onOpenPerson, onNote) { reload++ } } } }
+                Box(Modifier.animateItem().enterAnim(i)) {
+                    // A flagged text can come from someone on another pastor's list, so no swipe: Handled ✓ clears it.
+                    if (r.s("pick_status") == "flagged") TodayCard(r, pinned = true, repo, onOpenPerson, onNote) { reload++ }
+                    else SwipeOff(swipe, r.s("person_id") ?: "", r.s("name") ?: "") {
+                        TodayCard(r, pinned = true, repo, onOpenPerson, onNote) { reload++ } } } }
             if (today.isNotEmpty()) item(key = "h-today") { SectionTitle("This week · ${today.size} to go") }
             itemsIndexed(today, key = { _, r -> "t" + r.s("person_id") }) { i, r ->
                 Box(Modifier.animateItem().enterAnim(pinned.size + i)) { SwipeOff(swipe, r.s("person_id") ?: "", r.s("name") ?: "") {
@@ -157,11 +160,13 @@ private fun TodayCard(item: JsonObject, pinned: Boolean, repo: Repo, onOpenPerso
                 if (suggest != "call") call()
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (pinned) TextButton(onClick = {
-                    // Replied outside the app: clears "waiting" (§9 background).
-                    scope.launch { repo.logContact(id, "sms", "out", "waiting_cleared"); changed() }
-                }) { Text("Replied ✓") }
-                else {
+                if (item.s("pick_status") == "flagged") TextButton(onClick = {
+                    scope.launch { runCatching { repo.clearCareFlags(id) }.onSuccess { changed() }
+                        .onFailure { android.widget.Toast.makeText(ctx, "That didn't save. Try again.", android.widget.Toast.LENGTH_SHORT).show() } }
+                }) { Text("Handled ✓") }
+                if (!pinned) {
+                    // Texted or talked outside the app, which the app can't see: done for the week.
+                    TextButton(onClick = { scope.launch { repo.logContact(id, "sms", "out", "manual"); changed() } }) { Text("Talked ✓") }
                     TextButton(onClick = { scope.launch { repo.setPick(id, "skipped"); changed() } }) { Text("Skip") }
                     TextButton(onClick = { scope.launch { repo.snooze(id, 7, null); repo.setPick(id, "snoozed"); changed() } }) { Text("Snooze a week") }
                 }

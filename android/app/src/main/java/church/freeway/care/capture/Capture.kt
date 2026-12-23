@@ -7,6 +7,7 @@ import android.provider.CallLog
 import android.provider.ContactsContract
 import androidx.core.content.ContextCompat
 import church.freeway.care.app
+import church.freeway.care.data.PendingCareFlagEntity
 import church.freeway.care.data.PendingContactEntity
 import church.freeway.care.data.PersonEntity
 import church.freeway.care.data.SyncStateEntity
@@ -50,6 +51,11 @@ object Capture {
 
     suspend fun log(ctx: Context, personId: String, channel: String, direction: String, source: String, at: Instant = Instant.now()) {
         ctx.app.db.pendingContacts().add(PendingContactEntity(UUID.randomUUID().toString(), personId, channel, direction, at.toString(), source))
+    }
+
+    /** A text sounded like this person needs extra care. Topic only, never the words. */
+    suspend fun flagCare(ctx: Context, personId: String, topic: String, at: Instant) {
+        ctx.app.db.pendingCareFlags().add(PendingCareFlagEntity(UUID.randomUUID().toString(), personId, topic, at.toString()))
     }
 
     /** Calls since the last read (first run: last 14 days). Called from the sync worker. */

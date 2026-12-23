@@ -166,15 +166,22 @@ Deno.test("list_candidates never includes minors", async () => {
   assert(r.data.some((p: { name: string; waiting_on_you: boolean }) => p.name === "Dave Demo" && p.waiting_on_you));
 });
 
-Deno.test("today: waiting people pinned, picks stable for the day, never under-16s", async () => {
+Deno.test("today: flagged texts pinned, a reply alone isn't, picks stable for the day, never under-16s", async () => {
   await sql`delete from daily_picks`;
   const a = await call("roy", "get_today");
   assert(!a.isError, a.text);
-  const pinned = a.data.items.filter((i: { section: string }) => i.section === "pinned").map((i: { name: string }) => i.name);
-  assert(pinned.includes("Dave Demo"), JSON.stringify(a.data));
+  const pinned = (r: typeof a) => r.data.items.filter((i: { section: string }) => i.section === "pinned").map((i: { name: string }) => i.name);
+  assert(!pinned(a).includes("Dave Demo"), "texting back doesn't pin anyone");
   assert(!a.data.items.some((i: { name: string }) => i.name.startsWith("Penny")));
   const b = await call("roy", "get_today");
   assertEquals(JSON.stringify(b.data.items), JSON.stringify(a.data.items), "same list on reopen");
+  await sql`insert into care_flags (church_id, person_id, author_pastor, topic, occurred_at)
+    select p.church_id, p.id, ps.id, 'hospital', now() from people p, pastors ps
+    where p.first_name = 'Dave' and p.last_name = 'Demo' and ps.id = '00000000-0000-0000-0000-0000000000a1'`;
+  const f = await call("roy", "get_today");
+  await sql`delete from care_flags`;
+  assert(pinned(f).includes("Dave Demo"), f.text);
+  assert(f.text.includes("mentioned the hospital"), f.text);
   await sql`delete from daily_picks`;
 });
 

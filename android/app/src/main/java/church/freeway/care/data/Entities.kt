@@ -32,6 +32,15 @@ data class PendingContactEntity(
     val source: String,
 )
 
+/** An incoming text sounded like someone needs extra care. The topic only ("hospital"), never the words. */
+@Entity(tableName = "pending_care_flags")
+data class PendingCareFlagEntity(
+    @PrimaryKey val localId: String,      // UUID; also the server id so a retry can't duplicate
+    val personId: String,
+    val topic: String,
+    val occurredAt: String,
+)
+
 @Entity(tableName = "sync_state")
 data class SyncStateEntity(
     @PrimaryKey val key: String,

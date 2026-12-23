@@ -11,6 +11,8 @@
 - Life events people share publicly (a new baby, a move, a loss), noticed by an assistant (Muse): who, what, when, a link, and sometimes one photo from the post. Nothing is used until a pastor confirms who it is. Photos are stored privately, seen only by pastors, and deleted if the event is dismissed or the person asks to be removed. We never keep the post's text or private messages.
 - Two internal ratings help pastors see who needs care: a **Care Level** and a **Connectedness ring**. They always show the reasons. Only pastors and staff see them, and they are never shown to the person, sent, or exported.
 
+- A short-lived reminder when a text to a pastor mentions something hard (a hospital, a death, an injury). The pastor's phone checks for those words and keeps only the topic, such as "hospital". Only that pastor sees it, and it is deleted after it's handled.
+
 **What we never keep:** the words of any text message, and any giving or donation data.
 
 **Who can see what**

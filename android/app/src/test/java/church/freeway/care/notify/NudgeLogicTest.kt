@@ -32,7 +32,6 @@ class NudgeLogicTest {
     }
 
     @Test fun keysAndText() {
-        assertEquals("n_waiting:p1:2026-12-13T10:00:00", NudgeLogic.waitingKey("p1", "2026-12-13T10:00:00.123+00:00"))
         assertNull(NudgeLogic.todayText(emptyList()))
         assertEquals("Today: Mark, Dave, Jim", NudgeLogic.todayText(listOf("Mark", "Dave", "Jim")))
         assertEquals("Today: A, B, C and 2 more", NudgeLogic.todayText(listOf("A", "B", "C", "D", "E")))
