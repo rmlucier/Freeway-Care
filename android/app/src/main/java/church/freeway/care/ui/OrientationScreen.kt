@@ -167,7 +167,8 @@ private fun StepBody(step: Int, tick: Int, family: Boolean, repo: OrientationRep
         5 -> {
             val ok = remember(tick) { NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName) }
             Say("Turn on notification access so the app knows who texted you back.")
-            Say("Name and time only. Never the words.")
+            Say("It also checks for words like hospital, hurt or died, right on your phone, so nobody's hard news gets missed.")
+            Say("It keeps the name, the time and the topic. Never the words.")
             if (ok) Text("✓ It's on.") else OutlinedButton(onClick = {
                 ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }) { Text("Open settings for me") }
@@ -184,7 +185,7 @@ private fun StepBody(step: Int, tick: Int, family: Boolean, repo: OrientationRep
                 OutlinedButton(onClick = { if (Build.VERSION.SDK_INT >= 33) perms.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Allow notifications") }
             } else {
                 Text("✓ Both on.")
-                Card { Text("Tip: text from the app's Text button so it remembers. If you reply straight from Messages, tap Replied ✓ on the card.",
+                Card { Text("Tip: text from the app's Text button so it remembers. If you text straight from Messages, tap Talked ✓ on the card.",
                     modifier = Modifier.padding(16.dp)) }
             }
             Ready(onDone, calls && notes)

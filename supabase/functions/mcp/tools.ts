@@ -167,7 +167,7 @@ const readTools: Tool[] = [
   },
   {
     name: "list_candidates",
-    description: "People in the care pool and their conversation status: last outbound/inbound, days since a real two-way conversation, waiting on a reply, open promises, birthdays in the next 14 days. The care pool is people with a recent signal (attended in 8 weeks, contact in 90 days, new guest, needs care, or a pastor marked them regular/edges), not every PCO record. Defaults to the pastor's own people.",
+    description: "People in the care pool and their conversation status: last outbound/inbound, days since a real two-way conversation, whether the newest text the app saw is theirs (waiting_on_you; not a to-do, replies sent from Messages aren't seen), open promises, birthdays in the next 14 days. The care pool is people with a recent signal (attended in 8 weeks, contact in 90 days, new guest, needs care, or a pastor marked them regular/edges), not every PCO record. Defaults to the pastor's own people.",
     inputSchema: obj({ scope: { type: "string", enum: ["mine", "all"] }, limit: { type: "integer" } }),
     annotations: { readOnlyHint: true },
     run: async (tx, a, c) => {
@@ -192,7 +192,7 @@ const readTools: Tool[] = [
                (select count(*) from promises pr where pr.person_id = s.id and pr.status = 'open')::int as open_promises,
                coalesce(next_occurrence(nullif(s.birthdate, s.estimated_birthdate)) - current_date <= 14, false) as birthday_soon
         from s
-        order by s.needs_care desc, waiting_on_you desc, days_since_conversation desc nulls first
+        order by s.needs_care desc, days_since_conversation desc nulls first
         limit ${limit}`;
     },
   },
@@ -746,7 +746,7 @@ async function draftCheck(tx: TransactionSql, text: string, kind: "opener" | "ba
 const todayTools: Tool[] = [
   {
     name: "get_today",
-    description: "The pastor's Today list: pinned (needs care, replied and waiting) plus the week's list with the reason for each and whether to text or call. Monday starts with everyone in the pastor's care pool; each day after shows whoever hasn't been reached, skipped or snoozed yet. Same list the app shows.",
+    description: "The pastor's Today list: pinned (needs care, or one of their texts mentioned something hard) plus the week's list with the reason for each and whether to text or call. Monday starts with everyone in the pastor's care pool; each day after shows whoever hasn't been reached, skipped or snoozed yet. Someone who texted back is done for the week: never tell the pastor to reply, they run the thread themselves. What a text mentioned is private: never put it in an opener or draft. Same list the app shows.",
     inputSchema: obj({}),
     run: async (tx) => {
       const rest = (await tx`select pastor_resting() as r`)[0].r;
@@ -977,7 +977,7 @@ const batchTools: Tool[] = [
 const summaryTools: Tool[] = [
   {
     name: "get_summary_data",
-    description: "Data for the Wednesday summary: waiting > 24h, past rhythm (names only), answered prayers (yours, testimony-ok flagged), overdue promises, next 14 days of birthdays/anniversaries/death anniversaries, guests and their 6-week status, path stage changes, church prayer themes (categories only), leaders who might be carrying a lot (write 'Might be carrying a lot: …' with a suggestion: a thank-you, a week off, share the load). scope 'church' (admin) returns one block per pastor; answered prayers stay with their author. Write the summary in plain words, then save_summary.",
+    description: "Data for the Wednesday summary: past rhythm (names only), answered prayers (yours, testimony-ok flagged), overdue promises, next 14 days of birthdays/anniversaries/death anniversaries, guests and their 6-week status, path stage changes, church prayer themes (categories only), leaders who might be carrying a lot (write 'Might be carrying a lot: …' with a suggestion: a thank-you, a week off, share the load). scope 'church' (admin) returns one block per pastor; answered prayers stay with their author. Write the summary in plain words, then save_summary.",
     inputSchema: obj({ scope: { type: "string", enum: ["me", "church"] } }),
     annotations: { readOnlyHint: true },
     run: async (tx, a, c) => {

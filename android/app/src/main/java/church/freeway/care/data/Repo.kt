@@ -191,6 +191,11 @@ class Repo(private val context: Context) {
         return e.localId
     }
 
+    /** I've taken care of what the text was about: off the top of Today. */
+    suspend fun clearCareFlags(personId: String) {
+        sb.postgrest.rpc("clear_care_flags", buildJsonObject { put("p_person", personId) })
+    }
+
     /** Remove one of my contact logs (audited on the server). Also drops it if it hasn't synced yet. */
     suspend fun removeContact(id: String) {
         app.db.pendingContacts().remove(listOf(id))

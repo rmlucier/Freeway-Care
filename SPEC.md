@@ -21,7 +21,7 @@ Built with Claude Code. Start every session in plan mode with this file.
 - Leaders (later): scoped to their assigned people only
 
 **The rhythm**
-- **Daily (10 min):** open the app → whoever is left on this week's list + anyone waiting on a reply → tap to text or call.
+- **Daily (10 min):** open the app → whoever is left on this week's list + anyone whose text needs extra care → tap to text or call.
 - **After any conversation:** a quick note in the app (keyboard voice-to-text) or tell Claude; Claude files it.
 - **Wednesday:** staff summary.
 - **Seasonal:** Christmas, Easter, birthdays, anniversaries → drafted, approved, sent.
@@ -36,7 +36,7 @@ Built with Claude Code. Start every session in plan mode with this file.
 
 1. A human approves every text. Claude can never send.
 2. Texts come from the pastor's own number, one-to-one or a defined couple/teen thread.
-3. No message bodies are ever read or stored. Context comes only from what a pastor dictates or types.
+3. No message bodies are ever stored, sent off the phone, or shown to Claude. The one read (Roy, 2026-12-23): the phone checks an incoming text's notification against a word list (hospital, hurt, died…) and keeps only the topic, never the words. All other context comes from what a pastor dictates or types.
 4. Openers are questions, not announcements. Announcements belong to email and church comms.
 5. Sensitive content (prayer, pressure points, private notes) is visible only to its author (and anyone they share it with), enforced by RLS. App-level encryption is deferred; see §6.
 6. **No giving data in this app. Ever.**
@@ -360,7 +360,7 @@ Default `rhythm_days` (overridable per person):
 | snoozed | paused until `until` |
 
 **Moves to the top regardless of rhythm:**
-- Replied to you and is waiting (pinned)
+- A text mentioned something hard (pinned, see §9 "Extra care")
 - Promise due today or overdue
 - Prayer check-back due
 - Life event in the last 14 days with no contact since
@@ -706,10 +706,10 @@ Claude never writes vibe checks. A vibe is a human tap.
 
 ### Screens for everyone
 1. **Today (home)**
-   - *Waiting on you:* people who replied, oldest first.
+   - *Needs extra care:* people flagged Needs care, and people whose text mentioned something hard, with the topic. **Handled ✓** clears the text's flag.
    - *This week:* everyone not reached yet. Each: photo, name, one-line reason, suggested opener, **Text** / **Call**, swipe to skip or snooze.
    - Tap Text → logs `contact_events` → opens Google Messages to the right thread with the opener prefilled. Tap Call → logs and dials.
-   - **The whole list, all week** (Roy, 2026-12-22/23): Monday lists every person in the pastor's care pool, due or not. Each later day lists whoever is left. Text, call, skip, snooze, or any other logged contact takes someone off until next Monday; something newly due (promise, prayer check-back, birthday, life event) can bring them back, never the day after. A rest day means no list. Days follow the church's time zone.
+   - **The whole list, all week** (Roy, 2026-12-22/23): Monday lists every person in the pastor's care pool, due or not. Each later day lists whoever is left. Text, call, skip, snooze, **Talked ✓** (texted or talked outside the app), or any other logged contact takes someone off until next Monday; something newly due (promise, prayer check-back, birthday, life event) can bring them back, never the day after. A rest day means no list. Days follow the church's time zone.
    - **Sort my list** (shortcut on Today while anyone is unsorted): a swipe deck of everyone who could be the pastor's, including people with no gender in PCO, who the import never assigned. Right = my list, left = not mine, plus Under 16, Woman and Archive. Undo restores the row exactly. PCO never re-assigns someone the pastor decided on. "Take off my list / Put on my list" is also under Adjust and on the profile.
    - **Adjust** on every card: the profile sliders, plus, for someone with no birthday on file, one tap for **Under 16** (no age needed) or a rough age ("about 4"). The same control is on the profile, under the name. Under 16 comes off the list. Either one counts for every age rule, is never shown or used as a birthday, and gives way to a real one from PCO or the profile.
    - Nothing else on this screen.
@@ -718,7 +718,7 @@ Claude never writes vibe checks. A vibe is a human tap.
    - Structuring that note into prayer/promises/work/etc. happens through Claude: "Claude, file today's notes" (see §11), or by tapping a section and editing directly.
    - Works offline; syncs later.
    - Alternative input: skip the app and tell Claude in chat ("Talked to Mark…") — Claude writes it through the connector.
-3. **People** — search, filter chips (mine / waiting / overdue / guests / by group). No counts or scores shown.
+3. **People** — search, filter chips (mine / overdue / guests / by group). No counts or scores shown.
 4. **Person**
    - Header: photo, name, household, phone buttons, path stage + next step.
    - **Where they're at** (under name + photo, foldable): sliders for Connectedness ring (9 stops, three per ring: Fringe −/Fringe/Fringe +, Connected −/Connected/Connected +, Core −/Core/Core +; the ring is still the rating, the stop is stored as `connectedness.override_position`), Care Level (1–10), how often they come, and path stage. Drag by feel, saves on release. A ring/Care Level slide is a pastor override: default reason "Pastor's read" plus one-tap reason chips, "Reset to auto", audit-logged. Still only the two ratings (§8b, §8c).
@@ -739,16 +739,16 @@ Claude never writes vibe checks. A vibe is a human tap.
 ### Background on the phone
 - **RCS stays on.** There is no SMS log reader (it can't see RCS chats, and turning RCS off costs the pastors read receipts, typing, and group chats).
 - **Outgoing** contacts are logged when the pastor taps **Text** or **Call** in the app (`tap_to_text`, `tap_to_call`), plus the call log reader for calls.
-- **Incoming** contacts are logged by the notification listener on Google Messages (sender + time only, never the text). Works for SMS and RCS, one-to-one and group chats (in a group, the sender of the newest message gets the log; pastors and staff in the chat are skipped). Only texts that post a notification while notification access is on: a text that arrives while that chat is open on screen posts none and isn't logged.
+- **Incoming** contacts are logged by the notification listener on Google Messages (sender + time, plus the extra-care check below; the text is never kept). Works for SMS and RCS, one-to-one and group chats (in a group, the sender of the newest message gets the log; pastors and staff in the chat are skipped). Only texts that post a notification while notification access is on: a text that arrives while that chat is open on screen posts none and isn't logged.
 - **Not captured:** texts the pastor sends from Google Messages without going through the app. Known gap, accepted.
-- **Closing the gap on "Waiting on you":** a waiting card clears when (a) the pastor taps Text/Call for that person in the app, (b) the pastor taps **Replied ✓** on the card (logs `waiting_cleared` as an outbound contact), or (c) a call is logged. Otherwise it stays pinned, so a reply sent outside the app can leave someone falsely "waiting" until cleared by hand.
+- **A reply is not a to-do** (Roy, 2026-12-23): the app is for making contact, and the pastor runs the conversation in Messages. Someone who texts back within a week of the pastor's contact is done for the week. No "waiting on you" card, nudge, or summary line. An incoming text that doesn't follow the pastor's own contact (a group chat "lol") doesn't take anyone off the list.
+- **Extra care:** the notification listener checks each incoming text on the phone against fixed word lists (`CareWords.kt`, no AI) for six topics: not safe, death or grief, hospital or health scare, pain/injury/sick, hard time, prayer request. A match stores only person + topic + time in `care_flags`: author-only, reads audited, no staff or other pastor access, no effect on Care Level or rings. It pins the person on that pastor's Today, whoever they're assigned to (16+), with "Call" first. **Handled ✓** clears it; the same topic then stays quiet for 3 days (except not safe), and the row is deleted on the first clear after 7 days. Reactions that quote the pastor's text are ignored. It misses: texts read while that chat is open on screen, texts the pastor sends, photos and voice messages, anything worded another way, and people not in Freeway Care.
 - Share target: share a conversation → logs a contact.
 - Offline-first: Room DB, sync via WorkManager.
 - Biometric on open and after the chosen time away (§6); Care tab and Prayer follow the app lock.
 
 ### Notifications (few, on purpose)
 - **7:00** — "Today: Mark, Dave, Jim" (one notification, tap opens Today).
-- **Someone replied and has waited 20 hours** — one gentle nudge.
 - **Promise due today** — once.
 - Nothing else. No badges with numbers.
 
@@ -1130,7 +1130,7 @@ One token per pastor; Claude acts as that pastor and sees only what they can see
 ### Read tools
 | Tool | Purpose |
 |---|---|
-| `get_today` | waiting replies + today's picks with reasons and openers |
+| `get_today` | texts that need extra care + today's picks with reasons and openers |
 | `get_person(name_or_id)` | full profile incl. sensitive sections the pastor can see, timeline, promises, status |
 | `search_people(query)` | natural-language search across profiles ("who works in healthcare?", "babies this year") |
 | `list_candidates` | rhythm status, flags, upcoming dates |
@@ -1178,7 +1178,7 @@ One token per pastor; Claude acts as that pastor and sees only what they can see
 ## 12. Claude behaviors
 
 ### Daily picks (6:00, per pastor, on Mac 2)
-Order: waiting replies (pinned) → promises due → prayer check-backs → birthdays/anniversaries → unacknowledged life events → most overdue vs rhythm → stale field worth asking about. No daily cap: see "The whole list, all week" (§9). Respect snoozes and `do_not_text`.
+Order: needs extra care (pinned) → promises due → prayer check-backs → birthdays/anniversaries → unacknowledged life events → most overdue vs rhythm → stale field worth asking about. No daily cap: see "The whole list, all week" (§9). Respect snoozes and `do_not_text`.
 
 ### Openers
 Follow the pastor's voice profile and §12a. Under 160 chars. Usually a question. Match closeness. Use only true, non-sensitive context. Stale fields are good openers ("Still in Romans? What's stood out?"). Never mention sensitive content, even gently by name.
@@ -1190,7 +1190,7 @@ From a quick note or a chat message, extract: people mentioned (ask if ambiguous
 One per thread. Couple threads name both. End with an open question when natural. Vary phrasing; no two identical. Never sensitive content.
 
 ### Wednesday summary (Wednesday 6:00)
-Per pastor + combined: waiting > 24h · past rhythm (names only) · answered prayers (testimony-ok flagged) · overdue promises · next 14 days of birthdays/anniversaries/death anniversaries · guests and their 6-week status · 1–3 suggested introductions · people who changed path stage.
+Per pastor + combined: past rhythm (names only) · answered prayers (testimony-ok flagged) · overdue promises · next 14 days of birthdays/anniversaries/death anniversaries · guests and their 6-week status · 1–3 suggested introductions · people who changed path stage.
 
 ---
 
@@ -1419,8 +1419,9 @@ One page, approved by the board, covering:
 - [ ] A staff member can read only their own vibe rows; others see the median and count
 - [ ] Claude has no tool that writes vibe checks
 - [ ] Leaders and care volunteers never see rings
-- [ ] Notification listener logs inbound RCS and SMS (sender + time) with no text stored
-- [ ] Waiting card clears on in-app Text/Call or "Replied ✓"; a reply sent from Messages alone leaves it pinned
+- [ ] Notification listener logs inbound RCS and SMS (sender + time) with no text stored; a hot word stores only its topic
+- [ ] Someone who texts back within a week of my contact is done for the week: no card, no nudge
+- [ ] A text with a hot word pins the person until Handled ✓; only the pastor who got the text sees the topic
 - [ ] Care Level reasons never reveal prayer/pressure details to staff
 - [ ] Override requires a reason and expires
 - [ ] Network tab shows mentoring generations, colors nodes by Care Level, and lists everyone out of reach with reasons

@@ -23,5 +23,5 @@ Print this and keep it with the board policy. Whoever has Supabase admin access 
 
 ## What was on the phone
 - A local copy of names, phones, and family dates for people assigned to that pastor (no prayer, no private notes. Those are only ever fetched behind the fingerprint).
-- **No** message text, ever. **No** giving data, ever.
+- **No** message text, ever. (A topic such as "hospital" can wait on the phone until it syncs.) **No** giving data, ever.
 - If the phone was unlocked when taken, tell the board chair within 72 hours (see the board policy, "Breach response").

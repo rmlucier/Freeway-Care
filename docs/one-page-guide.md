@@ -3,7 +3,8 @@
 **Every morning (5 minutes)**
 - Open **Today**. Up to 3 people, each with a reason and a suggested first line.
 - Tap **Text**. Messages opens with the line filled in. Change anything you want, then press send. Or tap **Call**.
-- **Waiting on you** shows people who texted back. If you replied straight from Messages, tap **Replied ✓**.
+- When someone texts back, they're done for the week. You run the conversation in Messages. If you texted without the app, tap **Talked ✓**.
+- **Needs extra care** shows people whose text mentioned something hard, like a hospital or a death. Tap **Handled ✓** when you've cared for them. It can miss things, so keep reading your texts.
 
 **When you learn something** → tap **+ Note**, pick the person, type or speak one line. Claude sorts it into the right place.
 

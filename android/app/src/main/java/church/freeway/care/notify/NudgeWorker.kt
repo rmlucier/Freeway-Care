@@ -74,11 +74,10 @@ class NudgeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
             if (NudgeLogic.daytime(now)) {
                 for (n in sb.postgrest.rpc("my_nudges").decodeList<JsonObject>()) {
                     val pid = n.s("person_id") ?: continue
-                    val key = if (n.s("kind") == "promise") NudgeLogic.promiseKey(n.s("ref_id") ?: continue)
-                              else NudgeLogic.waitingKey(pid, n.s("since"))
+                    if (n.s("kind") != "promise") continue
+                    val key = NudgeLogic.promiseKey(n.s("ref_id") ?: continue)
                     if (state.get(key) != null) continue
-                    val text = if (n.s("kind") == "promise") "Promise due today: ${n.s("name")}" else "${n.s("name")} replied and is waiting on you"
-                    notify(key.hashCode(), text, "person:$pid")
+                    notify(key.hashCode(), "Promise due today: ${n.s("name")}", "person:$pid")
                     state.put(SyncStateEntity(key, today))
                 }
             }

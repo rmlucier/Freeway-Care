@@ -36,4 +36,5 @@ Vulnerable adults: call **855-444-3911** as well. It takes adult protective serv
 
 ## What Freeway Care does (and doesn't)
 - Claude may **flag** "Needs care" when a note mentions self-harm, abuse, violence, or a marriage in crisis. Claude **never** acts, contacts anyone, or decides.
+- The app looks for words like "suicide" or "abuse" in incoming texts and puts that person at the top of Today. It sends **no alert** and can miss things. Never rely on it in a crisis.
 - The app never sends a text on its own. Every send is a person pressing Send.

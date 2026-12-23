@@ -8,8 +8,11 @@ import church.freeway.care.app
 import church.freeway.care.data.SyncStateEntity
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Order
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /** Push queued contact events, then pull people changed since the last cursor. Runs as the signed-in pastor, so RLS applies. */
 class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
@@ -27,6 +30,12 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             for (batch in SyncLogic.batches(db.pendingNotes().all())) {
                 supabase.from("quick_notes").upsert(batch.map(NoteRow::from)) { ignoreDuplicates = true }
                 db.pendingNotes().remove(batch.map { it.localId })
+            }
+            for (f in db.pendingCareFlags().all()) {
+                supabase.postgrest.rpc("add_care_flag", buildJsonObject {
+                    put("p_id", f.localId); put("p_person", f.personId); put("p_topic", f.topic); put("p_at", f.occurredAt)
+                })
+                db.pendingCareFlags().remove(f.localId)
             }
             var cursor = db.syncState().get(CURSOR) ?: SyncLogic.EPOCH
             do {

@@ -73,12 +73,26 @@ interface PendingNoteDao {
     suspend fun remove(ids: List<String>)
 }
 
-@Database(entities = [PersonEntity::class, PendingContactEntity::class, SyncStateEntity::class, PendingNoteEntity::class], version = 3, exportSchema = true)
+@Dao
+interface PendingCareFlagDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun add(e: PendingCareFlagEntity)
+
+    @Query("select * from pending_care_flags order by occurredAt")
+    suspend fun all(): List<PendingCareFlagEntity>
+
+    @Query("delete from pending_care_flags where localId = :id")
+    suspend fun remove(id: String)
+}
+
+@Database(entities = [PersonEntity::class, PendingContactEntity::class, SyncStateEntity::class, PendingNoteEntity::class,
+    PendingCareFlagEntity::class], version = 4, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun people(): PeopleDao
     abstract fun pendingContacts(): PendingContactDao
     abstract fun syncState(): SyncStateDao
     abstract fun pendingNotes(): PendingNoteDao
+    abstract fun pendingCareFlags(): PendingCareFlagDao
 
     companion object {
         /** v3: PCO photo + archived flag. Resets the people cursor so every row re-syncs with the new columns. */
@@ -89,11 +103,18 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("DELETE FROM sync_state WHERE `key` = 'people_cursor'")
             }
         }
+        /** v4: queue for extra-care flags. */
+        val MIGRATION_3_4 = object : androidx.room.migration.Migration(3, 4) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `pending_care_flags` (`localId` TEXT NOT NULL, `personId` TEXT NOT NULL, " +
+                    "`topic` TEXT NOT NULL, `occurredAt` TEXT NOT NULL, PRIMARY KEY(`localId`))")
+            }
+        }
         @Volatile private var instance: AppDatabase? = null
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context, AppDatabase::class.java, "freeway-care.db")
                 // v1 never shipped to anyone; the people table is a cache that refills on sync.
-                .fallbackToDestructiveMigrationFrom(1).addMigrations(MIGRATION_2_3).build().also { instance = it }
+                .fallbackToDestructiveMigrationFrom(1).addMigrations(MIGRATION_2_3, MIGRATION_3_4).build().also { instance = it }
         }
     }
 }
