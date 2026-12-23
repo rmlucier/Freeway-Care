@@ -240,7 +240,7 @@ returns table (kind text, person_id uuid, name text, ref_id uuid, since timestam
 language sql stable as $$
   select 'promise', p.id, concat_ws(' ', coalesce(p.nickname, p.first_name), p.last_name), pr.id, pr.created_at
   from promises pr join people p on p.id = pr.person_id
-  where pr.author_pastor = auth.uid() and pr.status = 'open' and pr.due_on = current_date and not pastor_resting(auth.uid())
+  where pr.author_pastor = auth.uid() and p.archived_at is null and pr.status = 'open' and pr.due_on = current_date and not pastor_resting(auth.uid())
 $$;
 
 -- weekly_summary_data: unchanged except that "waiting over 24h" is gone.
@@ -253,6 +253,7 @@ begin
   if not is_pastoral() then raise exception 'pastors only' using errcode = 'insufficient_privilege'; end if;
   with mine as (
     select p.* from people p where p.assigned_pastor = p_pastor and p.status not in ('moved','left','deceased')
+      and p.archived_at is null
   ), dates as (
     select concat_ws(' ', coalesce(m.nickname, m.first_name), m.last_name) as name, 'birthday' as kind, next_occurrence(nullif(m.birthdate, m.estimated_birthdate)) as on_date
       from mine m where nullif(m.birthdate, m.estimated_birthdate) is not null and age_years(m.birthdate) >= 16
@@ -288,7 +289,8 @@ begin
     'prayer_themes_30_days', coalesce((select jsonb_agg(jsonb_build_object('category', category, 'requests', requests)) from prayer_themes(30)), '[]')
   ) into j;
   return j;
-end $function$;
+end $function$
+;
 
 -- data_request_summary: also counts extra-care flags.
 CREATE OR REPLACE FUNCTION public.data_request_summary(p_request uuid)

@@ -94,8 +94,11 @@ fun TodayScreen(onOpenPerson: (String) -> Unit, onNote: (String) -> Unit, onSumm
             val today = list.filter { it.s("section") == "today" }
             if (pinned.isNotEmpty()) item(key = "h-pinned") { SectionTitle("Needs extra care") }
             itemsIndexed(pinned, key = { _, r -> "p" + r.s("person_id") }) { i, r ->
-                Box(Modifier.animateItem().enterAnim(i)) { SwipeOff(swipe, r.s("person_id") ?: "", r.s("name") ?: "") {
-                    TodayCard(r, pinned = true, repo, onOpenPerson, onNote) { reload++ } } } }
+                Box(Modifier.animateItem().enterAnim(i)) {
+                    // A flagged text can come from someone on another pastor's list, so no swipe: Handled ✓ clears it.
+                    if (r.s("pick_status") == "flagged") TodayCard(r, pinned = true, repo, onOpenPerson, onNote) { reload++ }
+                    else SwipeOff(swipe, r.s("person_id") ?: "", r.s("name") ?: "") {
+                        TodayCard(r, pinned = true, repo, onOpenPerson, onNote) { reload++ } } } }
             if (today.isNotEmpty()) item(key = "h-today") { SectionTitle("This week · ${today.size} to go") }
             itemsIndexed(today, key = { _, r -> "t" + r.s("person_id") }) { i, r ->
                 Box(Modifier.animateItem().enterAnim(pinned.size + i)) { SwipeOff(swipe, r.s("person_id") ?: "", r.s("name") ?: "") {
