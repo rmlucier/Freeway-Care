@@ -42,6 +42,12 @@ class ProfileEdit(private val ctx: Context) {
         SyncScheduler.syncNow(ctx)
     }
 
+    /** A kid, age unknown: off the pastor's list and never texted. No birthday or age needed. */
+    suspend fun setUnder16(id: String) {
+        sb.postgrest.rpc("set_under_16", buildJsonObject { put("p_person", id) })
+        SyncScheduler.syncNow(ctx)
+    }
+
     suspend fun household(householdId: String, except: String): List<JsonObject> =
         sb.from("people").select(io.github.jan.supabase.postgrest.query.Columns.list("id", "first_name", "nickname", "last_name", "birthdate")) {
             filter { eq("household_id", householdId); neq("id", except) }

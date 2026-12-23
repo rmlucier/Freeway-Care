@@ -712,7 +712,7 @@ Claude never writes vibe checks. A vibe is a human tap.
    - *Today:* up to 3 cards. Each: photo, name, one-line reason, suggested opener, **Text** / **Call**, swipe to skip or snooze.
    - Tap Text → logs `contact_events` → opens Google Messages to the right thread with the opener prefilled. Tap Call → logs and dials.
    - **Mondays list everyone** (Roy, 2026-12-22): every person in the pastor's care pool, due or not, instead of up to 3. Text, call or skip takes him off; anyone already contacted that day or snoozed past it is left out. A rest day still means no list. Days follow the church's time zone.
-   - **Adjust** on every card: the profile sliders, plus a rough age ("about 4") for someone with no birthday on file. Under 16 comes off the list. A rough age counts for every age rule, is never shown or used as a birthday, and gives way to a real one from PCO or the profile.
+   - **Adjust** on every card: the profile sliders, plus, for someone with no birthday on file, one tap for **Under 16** (no age needed) or a rough age ("about 4"). The same control is on the profile, under the name. Under 16 comes off the list. Either one counts for every age rule, is never shown or used as a birthday, and gives way to a real one from PCO or the profile.
    - Nothing else on this screen.
 2. **Quick note** (bottom-center button + home-screen widget)
    - Pick a person (or it's prefilled from the card you just tapped) → one text box → type or use the keyboard's voice-to-text → Save. Lands as a timeline note.

@@ -126,11 +126,13 @@ const readTools: Tool[] = [
       // A rough age is stored as a birthdate; never hand it out as a real birthday.
       basics.age_is_estimate = basics.estimated_birthdate !== null && String(basics.birthdate) === String(basics.estimated_birthdate);
       if (basics.age_is_estimate) basics.birthdate = null;
-      delete basics.estimated_birthdate;
+      if (basics.age_is_estimate && basics.kid_age_unknown) basics.age = "under 16, exact age unknown";
+      delete basics.estimated_birthdate; delete basics.kid_age_unknown;
       const care = a.include_care !== false;
       const out: Record<string, unknown> = {
         basics,
-        household: await tx`select id, concat_ws(' ', first_name, last_name) as name, age_years(birthdate) as age
+        household: await tx`select id, concat_ws(' ', first_name, last_name) as name,
+                              case when kid_age_unknown and birthdate = estimated_birthdate then null else age_years(birthdate) end as age
                             from people where household_id = ${basics.household_id} and id <> ${p.id}`,
         work: await tx`select job_title, employer, since, how_its_going, current from work where person_id = ${p.id} order by current desc, since desc nulls last`,
         bible: await tx`select book_or_plan, started_on, last_mentioned, finished_on from bible_reading where person_id = ${p.id} order by started_on desc nulls last`,
@@ -293,7 +295,7 @@ const writeTools: Tool[] = [
   },
   {
     name: "update_person",
-    description: "Change basics on one person: path_stage, next_step, closeness, rhythm_days, preferred_channel, nickname, do_not_text, exclude_from_care (true for the pastor's own record, their household or staff: off every care list), rough_age (a guess in years for a child with no birthday on file, 0 to 17; never guess it yourself). Changing status, needs_care or exclude_from_care needs confirmed=true after the pastor says yes. Assignment changes are admin-only in the app.",
+    description: "Change basics on one person: path_stage, next_step, closeness, rhythm_days, preferred_channel, nickname, do_not_text, exclude_from_care (true for the pastor's own record, their household or staff: off every care list), rough_age (a guess in years for a child with no birthday on file, 0 to 17; never guess it yourself), under_16 (true when the pastor says someone is a kid but doesn't know the age). Changing status, needs_care or exclude_from_care needs confirmed=true after the pastor says yes. Assignment changes are admin-only in the app.",
     inputSchema: obj({
       person: P,
       path_stage: { type: "string", enum: ["guest", "connect", "cultivate", "contribute", "lead"] },
@@ -304,6 +306,7 @@ const writeTools: Tool[] = [
       nickname: { type: "string" },
       do_not_text: { type: "boolean" },
       rough_age: { type: "integer", minimum: 0, maximum: 17 },
+      under_16: { type: "boolean" },
       exclude_from_care: { type: "boolean" },
       status: { type: "string", enum: ["guest", "regular", "member", "edges", "moved", "left", "deceased"] },
       needs_care: { type: "boolean" },
@@ -327,13 +330,16 @@ const writeTools: Tool[] = [
         set.needs_care_since = bool(a, "needs_care") ? new Date() : null;
       }
       const age = a.rough_age === undefined ? undefined : Number(a.rough_age);
-      if (!Object.keys(set).length && age === undefined) throw new ToolError("Nothing to change.");
+      const kid = bool(a, "under_16");
+      if (kid && age !== undefined) throw new ToolError("Use rough_age or under_16, not both.");
+      if (!Object.keys(set).length && age === undefined && !kid) throw new ToolError("Nothing to change.");
       if (Object.keys(set).length) {
         const r = await tx`update people set ${tx(set)} where id = ${p.id} returning id`;
         if (!r.length) throw new ToolError("Not allowed to change this person.");
       }
       if (age !== undefined) await tx`select set_rough_age(${p.id}, ${age})`;
-      return { updated: p.name, fields: [...Object.keys(set), ...(age === undefined ? [] : ["rough_age"])] };
+      if (kid) await tx`select set_under_16(${p.id})`;
+      return { updated: p.name, fields: [...Object.keys(set), ...(age === undefined ? [] : ["rough_age"]), ...(kid ? ["under_16"] : [])] };
     },
   },
   {

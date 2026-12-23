@@ -84,7 +84,12 @@ select set_rough_age(:gary, 4);
 select pg_temp.check((select age_years(birthdate) = 4 and birthdate = estimated_birthdate from people where id = :gary), 'about 4');
 select pg_temp.check(is_minor(:gary), 'counts as a minor everywhere');
 select pg_temp.check(not exists (select 1 from get_today() where person_id = :gary::uuid), 'a kid drops off the open list at once');
+select set_rough_age(:gary, null);
+select set_under_16(:gary);
+select pg_temp.check((select kid_age_unknown and is_minor(id) from people where id = :gary), 'under 16, age unknown: a minor');
+select pg_temp.check(not exists (select 1 from get_today() where person_id = :gary::uuid), 'under 16: off the list');
 select set_rough_age(:gary, 9);
+select pg_temp.check((select not kid_age_unknown from people where id = :gary), 'a guessed age replaces "unknown"');
 select pg_temp.check((select age_years(birthdate) from people where id = :gary) = 9, 'an estimate can be changed');
 select set_rough_age(:gary, null);
 select pg_temp.check((select birthdate is null and estimated_birthdate is null from people where id = :gary), 'and cleared');
@@ -92,6 +97,10 @@ do $$ begin
   perform set_rough_age('00000000-0000-0000-0000-000000000001', 4);
   raise exception 'FAIL: a real birthday was overwritten';
 exception when check_violation then raise notice 'ok  a real birthday is never overwritten'; end $$;
+do $$ begin
+  perform set_under_16('00000000-0000-0000-0000-000000000001');
+  raise exception 'FAIL: under 16 overwrote a real birthday';
+exception when check_violation then raise notice 'ok  under 16 never overwrites a real birthday'; end $$;
 
 -- An estimate is not a birthday.
 reset role;
