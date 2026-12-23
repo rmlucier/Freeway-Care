@@ -31,11 +31,11 @@ import kotlinx.serialization.json.JsonPrimitive
 
 /** Leader check-ins on Today (§10d.7): up to 2 leaders due, the question is about them. Signals are private to pastors. */
 @Composable
-fun LeaderCheckinCards(onOpenPerson: (String) -> Unit) {
+fun LeaderCheckinCards(swipe: SwipeOffState, onOpenPerson: (String) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var list by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
-    LaunchedEffect(Unit) { list = runCatching { ctx.app.supabase.postgrest.rpc("leader_checkins").decodeList<JsonObject>() }.getOrDefault(emptyList()) }
+    LaunchedEffect(swipe.version) { list = runCatching { ctx.app.supabase.postgrest.rpc("leader_checkins").decodeList<JsonObject>() }.getOrDefault(emptyList()) }
     if (list.isEmpty()) return
     Column(Modifier.padding(horizontal = 12.dp)) {
         Text("Check on a leader", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
@@ -43,7 +43,7 @@ fun LeaderCheckinCards(onOpenPerson: (String) -> Unit) {
             val id = l.s("person_id") ?: return@forEach
             val signals = (l["signals"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content } ?: emptyList()
             val roles = (l["roles"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content } ?: emptyList()
-            Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+            SwipeOff(swipe, id, l.s("name") ?: "") { Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 Column(Modifier.padding(12.dp)) {
                     Text(l.s("name") ?: "", style = MaterialTheme.typography.titleSmall)
                     Text(roles.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
@@ -58,7 +58,7 @@ fun LeaderCheckinCards(onOpenPerson: (String) -> Unit) {
                         TextButton(onClick = { onOpenPerson(id) }) { Text("Open") }
                     }
                 }
-            }
+            } }
         }
     }
 }
