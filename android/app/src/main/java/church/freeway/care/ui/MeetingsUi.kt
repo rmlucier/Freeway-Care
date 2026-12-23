@@ -76,22 +76,23 @@ fun LastMetRow(personId: String, onNote: (String) -> Unit) {
 
 /** Milestones this week for my people, on Today: "A year ago Sat, Sam got baptized." */
 @Composable
-fun MilestoneCards(onOpenPerson: (String) -> Unit) {
+fun MilestoneCards(swipe: SwipeOffState, onOpenPerson: (String) -> Unit) {
     val ctx = LocalContext.current
     val repo = remember { MeetingRepo(ctx) }
     var list by remember { mutableStateOf<List<Milestone>>(emptyList()) }
-    LaunchedEffect(Unit) { list = runCatching { repo.milestones() }.getOrDefault(emptyList()) }
+    LaunchedEffect(swipe.version) { list = runCatching { repo.milestones() }.getOrDefault(emptyList()) }
     if (list.isEmpty()) return
     Column(Modifier.padding(horizontal = 12.dp)) {
         Text("Milestones this week", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
         list.forEach { m ->
-            Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+            SwipeOff(swipe, m.personId, m.name) { Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("${m.name}: ${m.years} year${if (m.years > 1) "s" else ""} since they ${m.milestone} (${shortDate(m.onDate)})",
                         modifier = Modifier.weight(1f))
+                    TextButton(onClick = { swipe.off(m.personId, m.name) }) { Text("Don't know them") }
                     TextButton(onClick = { onOpenPerson(m.personId) }) { Text("Open") }
                 }
-            }
+            } }
         }
     }
 }
