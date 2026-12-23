@@ -44,34 +44,19 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-// ── After orientation (§13b): Day 1 tip, Day 7 check ────────────────────────
+// ── After orientation (§13b): Day 1 tip ────────────────────────
 @Composable
 fun OrientationCards() {
     val ctx = LocalContext.current
     val repo = remember { OrientationRepo(ctx) }
     val scope = rememberCoroutineScope()
     var st by remember { mutableStateOf<OrientationState?>(null) }
-    var answered by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { st = runCatching { repo.state() }.getOrNull() }
     val s = st ?: return
     if (s.day1Tip) Card(Modifier.fillMaxWidth().padding(12.dp)) {
         Column(Modifier.padding(16.dp)) {
             Text("Tap Text, change anything you want, send.", fontWeight = FontWeight.Bold)
             TextButton(onClick = { scope.launch { runCatching { repo.tipSeen() }; st = s.copy(day1Tip = false) } }) { Text("Got it") }
-        }
-    }
-    if (s.day7Check) Card(Modifier.fillMaxWidth().padding(12.dp)) {
-        Column(Modifier.padding(16.dp)) {
-            if (answered != null) Text(answered!!) else {
-                Text("How's it going? ${s.dailyCount} people a day is…", fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("too_many" to "Too many", "about_right" to "About right", "too_few" to "Too few").forEach { (k, l) ->
-                        OutlinedButton(onClick = { scope.launch {
-                            runCatching { repo.day7(k) }.onSuccess { n -> answered = "Thanks. You'll see $n a day from tomorrow." }
-                        } }) { Text(l) }
-                    }
-                }
-            }
         }
     }
 }

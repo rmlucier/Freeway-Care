@@ -45,6 +45,7 @@ fun AdjustPanel(personId: String, onChanged: () -> Unit) {
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         val p = person ?: return@Column
         KidControl(personId, p) { reload++; onChanged() }
+        MyListButton(personId, p.s("assigned_pastor")) { reload++; onChanged() }
         ProfileSliders(personId, p.s("attend_pattern"), p.s("path_stage"))
     }
 }

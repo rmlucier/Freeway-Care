@@ -172,9 +172,6 @@ Deno.test("today: waiting people pinned, picks stable for the day, never under-1
   assert(!a.isError, a.text);
   const pinned = a.data.items.filter((i: { section: string }) => i.section === "pinned").map((i: { name: string }) => i.name);
   assert(pinned.includes("Dave Demo"), JSON.stringify(a.data));
-  const picks = a.data.items.filter((i: { section: string }) => i.section === "today");
-  const [{ monday }] = await sql`select extract(isodow from now() at time zone 'America/Detroit') = 1 as monday`;
-  assert(monday || picks.length <= 3);   // Mondays list everyone (supabase/tests/monday_test.sql)
   assert(!a.data.items.some((i: { name: string }) => i.name.startsWith("Penny")));
   const b = await call("roy", "get_today");
   assertEquals(JSON.stringify(b.data.items), JSON.stringify(a.data.items), "same list on reopen");
@@ -208,9 +205,22 @@ Deno.test("flags sent as text are honored, unclear ones refused", async () => {
   } finally { await sql`update people set exclude_from_care = false where id = ${ollie}`; }
 });
 
+Deno.test("my_list: on and off need a yes; adding leaves them in the swipe deck", async () => {
+  const [{ id }] = await sql`insert into people (church_id, first_name, last_name, pco_id) values ('00000000-0000-0000-0000-00000000c001', 'Blake', 'Blankgender', 'TLIST') returning id`;
+  const row = async () => (await sql`select assigned_pastor is not null as mine, gender, list_decided_at is not null as decided, in_care_pool(p) as pool from people p where id = ${id}`)[0];
+  try {
+    assert((await call("roy", "update_person", { person: id, my_list: true })).isError, "needs confirmed");
+    const on = await call("roy", "update_person", { person: id, my_list: "true", confirmed: true });
+    assert(!on.isError, on.text);
+    assertEquals({ ...(await row()) }, { mine: true, gender: "m", decided: false, pool: true });
+    assert(!(await call("roy", "update_person", { person: id, my_list: false, confirmed: true })).isError);
+    assertEquals([(await row()).mine, (await row()).decided], [false, true]);
+  } finally { await sql`delete from people where id = ${id}`; }
+});
+
 Deno.test("care_pool_summary counts people", async () => {
   const r = await call("roy", "care_pool_summary");
-  assert(!r.isError && r.data.in_pool > 0, r.text);
+  assert(!r.isError && r.data.in_pool > 0 && r.data.on_my_list > 0 && r.data.still_to_sort > 0, r.text);
 });
 
 Deno.test("set_daily_picks rejects robotic openers and saves good ones", async () => {

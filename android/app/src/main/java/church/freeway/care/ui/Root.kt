@@ -276,7 +276,7 @@ fun HomeScreen() {
                 route.startsWith("person") -> "Person"; route.startsWith("note") -> "Quick note"
                 route == "people" -> "People"; route == "prayer" -> "Prayer"
                 route == "promises" -> "Promises"; route.startsWith("batch") -> "Batches"; route == "summary" -> "This week"
-                route == "setup" -> "Setup"; route == "levels" -> "Care levels"; route == "rings" -> "Rings"; route == "vibe" -> "Vibe check"; route == "network" -> "Network"; route == "events" -> "Events"; route == "caretasks" -> "Care tasks"; route.startsWith("event/") -> "Who to invite"; route == "checkin" -> "Sunday check-in"; route == "share" -> "Who was that with?"; route == "families" -> "Families"; route.startsWith("family/") -> "Family"; route == "cue" -> "Parent cue"; route == "datarequests" -> "Data requests"; route == "audit" -> "Audit log"; route == "cleanup" -> "Clean up people"; route == "lpeople" -> "My people"; route.startsWith("lperson/") -> "Person"; else -> "Today" }
+                route == "setup" -> "Setup"; route == "levels" -> "Care levels"; route == "rings" -> "Rings"; route == "vibe" -> "Vibe check"; route == "network" -> "Network"; route == "events" -> "Events"; route == "caretasks" -> "Care tasks"; route.startsWith("event/") -> "Who to invite"; route == "checkin" -> "Sunday check-in"; route == "share" -> "Who was that with?"; route == "families" -> "Families"; route.startsWith("family/") -> "Family"; route == "cue" -> "Parent cue"; route == "datarequests" -> "Data requests"; route == "audit" -> "Audit log"; route == "cleanup" -> "Clean up people"; route == "mylist" -> "Sort my list"; route == "lpeople" -> "My people"; route.startsWith("lperson/") -> "Person"; else -> "Today" }
             TopAppBar(
                 colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = BrandBar.container,
                     titleContentColor = BrandBar.content, navigationIconContentColor = BrandBar.content, actionIconContentColor = BrandBar.content),
@@ -330,11 +330,12 @@ fun HomeScreen() {
             popExitTransition = { if (reduce || isTab(initialState, targetState)) ExitTransition.None else fadeOut(tween(Motion.NAV)) }) {
             composable("today") { ProvideNavScope(this) { TodayScreen(onOpenPerson = { nav.navigate("person/$it") }, onNote = { nav.navigate("note?source=app&person=$it") },
                 onSummary = { nav.navigate("summary") }, onEvents = { nav.navigate("events") },
-                onCareTasks = { nav.navigate("caretasks") }) } }
+                onCareTasks = { nav.navigate("caretasks") }, onMyList = { nav.navigate("mylist") }) } }
             composable("caretasks") { CareTasksScreen() }
             composable("datarequests") { DataRequestsScreen() }
             composable("audit") { AuditLogScreen() }
             composable("cleanup") { CleanupScreen() }
+            composable("mylist") { MyListScreen() }
             composable("lpeople") { LeaderPeopleScreen(onOpen = { nav.navigate("lperson/$it") }) }
             composable("lperson/{id}") { e -> LeaderPersonScreen(e.arguments?.getString("id") ?: "") }
             composable("ftoday") { FamilyTodayScreen(onOpenFamily = { nav.navigate("family/$it") }, onCue = { nav.navigate("cue") }) }

@@ -130,6 +130,22 @@ Deno.test("pastor edit + PCO change → conflict, pastor value kept; resolve tak
   assertEquals((await person("T1")).email, "adam.pco@example.test");
 });
 
+Deno.test("gender filled in later puts them on the matching list, unless a pastor already decided", async () => {
+  pco[2].gender = "";
+  await syncPco(sql, CH, creds, fake);
+  assertEquals((await person("T3")).assigned_pastor, null, "blank gender: nobody's list");
+  await sql`update people set list_decided_at = now() where pco_id = 'T3'`;   // taken off by hand
+  pco[2].gender = "M";
+  await syncPco(sql, CH, creds, fake);
+  assertEquals((await person("T3")).assigned_pastor, null, "a pastor's choice stands");
+  pco[2].gender = "";
+  await syncPco(sql, CH, creds, fake);
+  await sql`update people set list_decided_at = null where pco_id = 'T3'`;
+  pco[2].gender = "M";
+  await syncPco(sql, CH, creds, fake);
+  assertEquals((await person("T3")).assigned_pastor, ROY);
+});
+
 Deno.test("a rough age gives way to PCO's real birthday, no conflict", async () => {
   await syncPco(sql, CH, creds, fake);
   const was = pco[0].birthdate;

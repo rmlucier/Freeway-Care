@@ -193,6 +193,10 @@ export async function syncPco(sql: Sql, churchId: string, creds: PcoCreds, fetch
                      on conflict do nothing`;
             r.conflicts++;
           }
+          // Gender filled in at last: put them on the matching pastor's list, unless a pastor already decided.
+          if (set.gender && !cur.assigned_pastor && !cur.list_decided_at) {
+            set.assigned_pastor = pastors.find((x) => x.gender === set.gender)?.id ?? null;
+          }
           const newSnap = { ...snapshot, inactive };
           const changed = Object.keys(set).length > 0;
           if (changed || JSON.stringify(newSnap) !== JSON.stringify(cur.pco_values ?? {})) {

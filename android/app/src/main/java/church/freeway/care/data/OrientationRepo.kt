@@ -25,7 +25,7 @@ object PracticeMode {
 }
 
 data class OrientationState(val step: Int, val practice: Boolean, val done: Boolean, val role: String?,
-                            val day1Tip: Boolean, val day7Check: Boolean, val dailyCount: Int)
+                            val day1Tip: Boolean)
 
 data class LeaderPerson(val id: String, val name: String, val phone: String?, val doNotText: Boolean,
                         val bandLabel: String?, val band: String?, val reasons: List<String>, val daysSince: Int?)
@@ -36,13 +36,12 @@ class OrientationRepo(context: Context) {
     suspend fun state(): OrientationState {
         val o = sb.postgrest.rpc("orientation_state").decodeAs<JsonObject>()
         return OrientationState(o.s("step")?.toIntOrNull() ?: 1, o.b("practice_mode"), o.b("done"), o.s("role"),
-            o.b("day1_tip"), o.b("day7_check"), o.s("daily_count")?.toIntOrNull() ?: 3).also { PracticeMode.on.value = it.practice }
+            o.b("day1_tip")).also { PracticeMode.on.value = it.practice }
     }
     suspend fun setStep(step: Int) { sb.postgrest.rpc("set_orientation_step", buildJsonObject { put("p_step", step) }) }
     suspend fun finish() { sb.postgrest.rpc("finish_orientation"); PracticeMode.on.value = false }
     suspend fun replay(step: Int = 1) { sb.postgrest.rpc("replay_orientation", buildJsonObject { put("p_step", step) }) }
     suspend fun tipSeen() { sb.postgrest.rpc("orientation_tip_seen") }
-    suspend fun day7(answer: String): Int = sb.postgrest.rpc("orientation_day7", buildJsonObject { put("p_answer", answer) }).decodeAs()
     suspend fun overview(): List<JsonObject> = sb.postgrest.rpc("orientation_overview").decodeList()
 
     /** Admin's phone for "I'm stuck → Text Roy". */
