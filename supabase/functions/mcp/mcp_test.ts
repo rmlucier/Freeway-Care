@@ -220,7 +220,7 @@ Deno.test("my_list: on and off need a yes; adding leaves them in the swipe deck"
 
 Deno.test("care_pool_summary counts people", async () => {
   const r = await call("roy", "care_pool_summary");
-  assert(!r.isError && r.data.in_pool > 0, r.text);
+  assert(!r.isError && r.data.in_pool > 0 && r.data.on_my_list > 0 && r.data.still_to_sort > 0, r.text);
 });
 
 Deno.test("set_daily_picks rejects robotic openers and saves good ones", async () => {

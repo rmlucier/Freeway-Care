@@ -677,10 +677,11 @@ const attendanceTools: Tool[] = [
   },
   {
     name: "care_pool_summary",
-    description: "How many people are in the database vs. the care pool, and why they're in it (kids' check-ins, how-often-they-come set by staff, groups/serve teams, confirmed by a pastor, new guest, recent contact).",
+    description: "How many people are in the database vs. the care pool, and why they're in it (kids' check-ins, how-often-they-come set by staff, groups/serve teams, confirmed by a pastor, new guest, recent contact). Also this pastor's list: how many are on it and how many are still to sort in the app (Today, Sort my list).",
     inputSchema: obj({}),
     annotations: { readOnlyHint: true },
-    run: async (tx) => (await tx`
+    run: async (tx) => {
+      const [pool] = await tx`
       select count(*)::int as all_people,
              count(*) filter (where in_care_pool(p))::int as in_pool,
              count(*) filter (where in_care_pool(p) and (p.birthdate is null or age_years(p.birthdate) >= 18))::int as adults_in_pool,
@@ -689,7 +690,11 @@ const attendanceTools: Tool[] = [
              count(*) filter (where exists (select 1 from group_members gm join groups g on g.id = gm.group_id where gm.person_id = p.id and not g.archived and g.kind <> 'serve_team'))::int as in_group,
              count(*) filter (where p.care_confirmed_at is not null)::int as confirmed_by_pastor,
              count(*) filter (where p.attend_pattern is not null)::int as attendance_pattern_set
-      from people p where p.status not in ('moved','left','deceased')`)[0],
+      from people p where p.status not in ('moved','left','deceased')`;
+      if (!(await tx`select is_pastoral() as ok`)[0].ok) return pool;
+      const deck = await tx`select on_my_list, remaining, my_count from my_list_deck(1)`;
+      return { ...pool, on_my_list: deck[0]?.my_count ?? null, still_to_sort: deck[0]?.remaining ?? 0 };
+    },
   },
   {
     name: "suggest_care_pool",
