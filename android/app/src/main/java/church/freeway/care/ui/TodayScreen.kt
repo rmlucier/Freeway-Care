@@ -48,13 +48,16 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
 @Composable
-fun TodayScreen(onOpenPerson: (String) -> Unit, onNote: (String) -> Unit, onSummary: (() -> Unit)? = null, onEvents: (() -> Unit)? = null, onCareTasks: (() -> Unit)? = null) {
+fun TodayScreen(onOpenPerson: (String) -> Unit, onNote: (String) -> Unit, onSummary: (() -> Unit)? = null, onEvents: (() -> Unit)? = null, onCareTasks: (() -> Unit)? = null,
+                onMyList: (() -> Unit)? = null) {
     val ctx = LocalContext.current
     val repo = remember { Repo(ctx) }
     val scope = rememberCoroutineScope()
     var items by remember { mutableStateOf<List<JsonObject>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
+    var toSort by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { toSort = runCatching { repo.myListDeck(1) }.getOrNull()?.firstOrNull()?.s("remaining")?.toIntOrNull() ?: 0 }
     LaunchedEffect(reload) {
         runCatching { repo.today() }.onSuccess { items = it; error = null }.onFailure { error = "Couldn't load Today. Pull again when you have signal." }
     }
@@ -63,6 +66,8 @@ fun TodayScreen(onOpenPerson: (String) -> Unit, onNote: (String) -> Unit, onSumm
     // One-tap shortcuts, scrollable so they never wrap.
     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Space.m, vertical = Space.xs),
         horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+        if (onMyList != null && toSort > 0) AssistChip(onClick = onMyList, label = { Text("Sort my list · $toSort") },
+            leadingIcon = { Icon(Icons.Filled.CheckCircle, null, Modifier.size(AssistChipDefaults.IconSize)) })
         if (onSummary != null) AssistChip(onClick = onSummary, label = { Text("This week") },
             leadingIcon = { Icon(Icons.Filled.Info, null, Modifier.size(AssistChipDefaults.IconSize)) })
         if (onEvents != null) AssistChip(onClick = onEvents, label = { Text("Events") },
@@ -88,7 +93,7 @@ fun TodayScreen(onOpenPerson: (String) -> Unit, onNote: (String) -> Unit, onSumm
             if (pinned.isNotEmpty()) item(key = "h-pinned") { SectionTitle("Waiting on you") }
             itemsIndexed(pinned, key = { _, r -> "p" + r.s("person_id") }) { i, r ->
                 Box(Modifier.animateItem().enterAnim(i)) { TodayCard(r, pinned = true, repo, onOpenPerson, onNote) { reload++ } } }
-            if (today.isNotEmpty()) item(key = "h-today") { SectionTitle("Today") }
+            if (today.isNotEmpty()) item(key = "h-today") { SectionTitle("This week · ${today.size} to go") }
             itemsIndexed(today, key = { _, r -> "t" + r.s("person_id") }) { i, r ->
                 Box(Modifier.animateItem().enterAnim(pinned.size + i)) { TodayCard(r, pinned = false, repo, onOpenPerson, onNote) { reload++ } } }
         }

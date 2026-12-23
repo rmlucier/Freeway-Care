@@ -295,7 +295,7 @@ const writeTools: Tool[] = [
   },
   {
     name: "update_person",
-    description: "Change basics on one person: path_stage, next_step, closeness, rhythm_days, preferred_channel, nickname, do_not_text, exclude_from_care (true for the pastor's own record, their household or staff: off every care list), rough_age (a guess in years for a child with no birthday on file, 0 to 17; never guess it yourself), under_16 (true when the pastor says someone is a kid but doesn't know the age). Changing status, needs_care or exclude_from_care needs confirmed=true after the pastor says yes. Assignment changes are admin-only in the app.",
+    description: "Change basics on one person: path_stage, next_step, closeness, rhythm_days, preferred_channel, nickname, do_not_text, exclude_from_care (true for the pastor's own record, their household or staff: off every care list), rough_age (a guess in years for a child with no birthday on file, 0 to 17; never guess it yourself), under_16 (true when the pastor says someone is a kid but doesn't know the age). Changing status, needs_care, exclude_from_care or my_list needs confirmed=true after the pastor says yes. my_list: true puts someone on this pastor's own list, false takes them off (needs confirmed=true; the app's \"Sort my guys\" deck does it by swipe).",
     inputSchema: obj({
       person: P,
       path_stage: { type: "string", enum: ["guest", "connect", "cultivate", "contribute", "lead"] },
@@ -308,15 +308,16 @@ const writeTools: Tool[] = [
       rough_age: { type: "integer", minimum: 0, maximum: 17 },
       under_16: { type: "boolean" },
       exclude_from_care: { type: "boolean" },
+      my_list: { type: "boolean" },
       status: { type: "string", enum: ["guest", "regular", "member", "edges", "moved", "left", "deceased"] },
       needs_care: { type: "boolean" },
       needs_care_note: { type: "string" },
-      confirmed: { type: "boolean", description: "Required for status, needs_care or exclude_from_care changes" },
+      confirmed: { type: "boolean", description: "Required for status, needs_care, exclude_from_care or my_list changes" },
     }, ["person"]),
     run: async (tx, a) => {
       const p = await person(tx, str(a, "person"));
-      if ((a.status !== undefined || a.needs_care !== undefined || a.exclude_from_care !== undefined) && !bool(a, "confirmed")) {
-        throw new ToolError("Status, needs_care and exclude_from_care changes need the pastor's yes. Ask, then call again with confirmed=true.");
+      if ((a.status !== undefined || a.needs_care !== undefined || a.exclude_from_care !== undefined || a.my_list !== undefined) && !bool(a, "confirmed")) {
+        throw new ToolError("Status, needs_care, exclude_from_care and my_list changes need the pastor's yes. Ask, then call again with confirmed=true.");
       }
       const set: Record<string, unknown> = {};
       for (const k of ["path_stage", "next_step", "closeness", "preferred_channel", "nickname", "status", "needs_care_note"]) {
@@ -332,14 +333,17 @@ const writeTools: Tool[] = [
       const age = a.rough_age === undefined ? undefined : Number(a.rough_age);
       const kid = bool(a, "under_16");
       if (kid && age !== undefined) throw new ToolError("Use rough_age or under_16, not both.");
-      if (!Object.keys(set).length && age === undefined && !kid) throw new ToolError("Nothing to change.");
+      const mine = a.my_list === undefined ? undefined : bool(a, "my_list");
+      if (!Object.keys(set).length && age === undefined && !kid && mine === undefined) throw new ToolError("Nothing to change.");
       if (Object.keys(set).length) {
         const r = await tx`update people set ${tx(set)} where id = ${p.id} returning id`;
         if (!r.length) throw new ToolError("Not allowed to change this person.");
       }
       if (age !== undefined) await tx`select set_rough_age(${p.id}, ${age})`;
       if (kid) await tx`select set_under_16(${p.id})`;
-      return { updated: p.name, fields: [...Object.keys(set), ...(age === undefined ? [] : ["rough_age"]), ...(kid ? ["under_16"] : [])] };
+      // Adding from Claude leaves them in the swipe deck, so the pastor still gets the last word.
+      if (mine !== undefined) await tx`select sort_my_list(${p.id}, ${mine ? "on" : "off"}, ${!mine})`;
+      return { updated: p.name, fields: [...Object.keys(set), ...(mine === undefined ? [] : ["my_list"]), ...(age === undefined ? [] : ["rough_age"]), ...(kid ? ["under_16"] : [])] };
     },
   },
   {
@@ -737,7 +741,7 @@ async function draftCheck(tx: TransactionSql, text: string, kind: "opener" | "ba
 const todayTools: Tool[] = [
   {
     name: "get_today",
-    description: "The pastor's Today list: pinned (needs care, replied and waiting) plus up to 3 picks with the reason for each and whether to text or call. On Mondays: everyone in the pastor's care pool instead of 3. Same list the app shows. Picks are fixed for the day once made.",
+    description: "The pastor's Today list: pinned (needs care, replied and waiting) plus the week's list with the reason for each and whether to text or call. Monday starts with everyone in the pastor's care pool; each day after shows whoever hasn't been reached, skipped or snoozed yet. Same list the app shows.",
     inputSchema: obj({}),
     run: async (tx) => {
       const rest = (await tx`select pastor_resting() as r`)[0].r;
@@ -2070,7 +2074,7 @@ const integrationTools: Tool[] = [
   },
   {
     name: "pco_guest_workflow",
-    description: "Admin: put guests who hit 6 weeks without connecting (no group or team, fewer than 3 Sundays) on a PCO People workflow so staff see them in PCO. Give workflow_id the first time (the number in the workflow's PCO URL). dry_run lists who would be added. Each guest is added once.",
+    description: "Admin: put guests who hit 6 weeks without connecting (no group or team) on a PCO People workflow so staff see them in PCO. Give workflow_id the first time (the number in the workflow's PCO URL). dry_run lists who would be added. Each guest is added once.",
     inputSchema: obj({ workflow_id: { type: "string" }, dry_run: { type: "boolean" } }),
     runSystem: async (sql, a, c, deps) => {
       const wf = str(a, "workflow_id", false);
@@ -2080,7 +2084,7 @@ const integrationTools: Tool[] = [
       if (!ch.w) throw new ToolError("Which PCO workflow? Give workflow_id (the number in its PCO URL).");
       const guests = await sql`select g.* from guests_unconnected(${c.churchId}) g
                                where not exists (select 1 from pco_workflow_cards w where w.person_id = g.person_id and w.workflow_id = ${ch.w})`;
-      if (bool(a, "dry_run")) return { workflow_id: ch.w, would_add: guests.map((g) => ({ name: g.name, first_visit_on: g.first_visit_on, sundays: g.sundays })) };
+      if (bool(a, "dry_run")) return { workflow_id: ch.w, would_add: guests.map((g) => ({ name: g.name, first_visit_on: g.first_visit_on })) };
       const creds = deps.pcoCreds ?? { appId: Deno.env.get("PCO_APP_ID") ?? "", secret: Deno.env.get("PCO_SECRET") ?? "" };
       if (!creds.appId || !creds.secret) throw new ToolError("PCO isn't connected yet: PCO_APP_ID and PCO_SECRET are missing from Supabase secrets.");
       const f = deps.pcoFetch ?? fetch;

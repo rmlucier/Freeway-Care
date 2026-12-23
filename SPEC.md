@@ -21,7 +21,7 @@ Built with Claude Code. Start every session in plan mode with this file.
 - Leaders (later): scoped to their assigned people only
 
 **The rhythm**
-- **Daily (10 min):** open the app → up to 3 people + anyone waiting on a reply → tap to text or call.
+- **Daily (10 min):** open the app → whoever is left on this week's list + anyone waiting on a reply → tap to text or call.
 - **After any conversation:** a quick note in the app (keyboard voice-to-text) or tell Claude; Claude files it.
 - **Wednesday:** staff summary.
 - **Seasonal:** Christmas, Easter, birthdays, anniversaries → drafted, approved, sent.
@@ -365,7 +365,6 @@ Default `rhythm_days` (overridable per person):
 - Prayer check-back due
 - Life event in the last 14 days with no contact since
 - Birthday or anniversary (theirs, spouse's, kids') today or tomorrow
-- 3+ missed Sundays in a row (only where PCO check-ins track it; there is no manual Sunday marking)
 - Anniversary of a death in the family (from `relationships.deceased_on`)
 
 ---
@@ -482,7 +481,7 @@ A 1–10 number with a color and a plain label that tells staff **what this pers
 | Level | Color | Label | What it means | Default action |
 |---|---|---|---|---|
 | **1–2** | 🔴 Red | **Needs care now** | Flagged `needs_care`, or a crisis/loss in the last 30 days with no recent conversation | Pastor calls within 24h |
-| **3–4** | 🟠 Orange | **Needs outreach** | No real conversation in 2× their rhythm, missing Sundays vs. their normal, replies stopped | Personal contact this week; try a call or in person |
+| **3–4** | 🟠 Orange | **Needs outreach** | No real conversation in 2× their rhythm, replies stopped | Personal contact this week; try a call or in person |
 | **5–6** | 🟡 Yellow | **Needs connection** | Attends, but no group, no serving, few relationships at church | Invite to a group or serve team; introduce to someone |
 | **7–8** | 🟢 Light green | **Needs a next step** | Connected and engaged; ready to grow (no mentor yet, or path stage stalled 6+ months) | Offer a mentor (a Paul) or a next step |
 | **9–10** | 🟢 Green | **Thriving — ready to pour out** | Connected, serving, growing, has a mentor or has been mentored | Ask them to mentor someone (be a Paul) or lead |
@@ -494,7 +493,6 @@ Starts at 6, then adjusts (each factor capped so no single thing dominates):
 | Factor | Effect |
 |---|---|
 | Real conversation within rhythm | +1 · overdue by 2× rhythm: −2 |
-| Attendance vs. *their own* normal (last 8 weeks) | at/above: +1 · well below: −2 |
 | In a group | +1 |
 | Serving | +1 |
 | Has a Paul (mentor) | +1 |
@@ -506,7 +504,7 @@ Starts at 6, then adjusts (each factor capped so no single thing dominates):
 Clamped to 1–10. Recalculated nightly on Mac 2.
 
 **Always explains itself**
-- Tap the badge → "Why 4: no real conversation in 5 weeks · missed 3 of his usual Sundays · not in a group."
+- Tap the badge → "Why 4: no real conversation in 5 weeks · not in a group."
 - Reasons list only shared-tier facts. A pressure point or prayer request can lower the level, but the reason shown to staff is only "going through something — Pastor Roy knows," never the detail.
 
 **Override**
@@ -639,7 +637,7 @@ A **second, separate** rating from Care Level. Care Level answers *"what does th
 **Inputs (each scored Fringe 0 · Connected 1 · Core 2)**
 | Input | Fringe | Connected | Core | Source |
 |---|---|---|---|---|
-| How often they come | Every few months / holidays / not in a year+ | Monthly | Weekly or 2–3× a month | Set on the profile by pastors from what they know (Roy, 2026-12-10: nobody marks attendance each Sunday). If not set: PCO kid check-ins, last 12 Sundays (≤3 / 4–7 / ≥8). |
+| How often they come | Every few months / holidays / not in a year+ | Monthly | Weekly or 2–3× a month | Set on the profile by pastors from what they know (Roy, 2026-12-10: nobody marks attendance each Sunday). If not set, it's left out of the score. A kid's check-in never counts for or against a parent. |
 | Groups and serving | neither | one | both, or leads one | `group_members`, `groups.kind` |
 | Events, last 90 days (non-Sunday) | 0 | 1 | ≥2 | event attendance/registrations (§10a) |
 | Staff vibe | latest median vibe from staff/pastors in last 90 days | | | `vibe_checks` |
@@ -709,9 +707,10 @@ Claude never writes vibe checks. A vibe is a human tap.
 ### Screens for everyone
 1. **Today (home)**
    - *Waiting on you:* people who replied, oldest first.
-   - *Today:* up to 3 cards. Each: photo, name, one-line reason, suggested opener, **Text** / **Call**, swipe to skip or snooze.
+   - *This week:* everyone not reached yet. Each: photo, name, one-line reason, suggested opener, **Text** / **Call**, swipe to skip or snooze.
    - Tap Text → logs `contact_events` → opens Google Messages to the right thread with the opener prefilled. Tap Call → logs and dials.
-   - **Mondays list everyone** (Roy, 2026-12-22): every person in the pastor's care pool, due or not, instead of up to 3. Text, call or skip takes him off; anyone already contacted that day or snoozed past it is left out. A rest day still means no list. Days follow the church's time zone.
+   - **The whole list, all week** (Roy, 2026-12-22/23): Monday lists every person in the pastor's care pool, due or not. Each later day lists whoever is left. Text, call, skip, snooze, or any other logged contact takes someone off until next Monday; something newly due (promise, prayer check-back, birthday, life event) can bring them back, never the day after. A rest day means no list. Days follow the church's time zone.
+   - **Sort my list** (shortcut on Today while anyone is unsorted): a swipe deck of everyone who could be the pastor's, including people with no gender in PCO, who the import never assigned. Right = my list, left = not mine, plus Under 16, Woman and Archive. Undo restores the row exactly. PCO never re-assigns someone the pastor decided on. "Take off my list / Put on my list" is also under Adjust and on the profile.
    - **Adjust** on every card: the profile sliders, plus, for someone with no birthday on file, one tap for **Under 16** (no age needed) or a rough age ("about 4"). The same control is on the profile, under the name. Under 16 comes off the list. Either one counts for every age rule, is never shown or used as a birthday, and gives way to a real one from PCO or the profile.
    - Nothing else on this screen.
 2. **Quick note** (bottom-center button + home-screen widget)
@@ -1179,7 +1178,7 @@ One token per pastor; Claude acts as that pastor and sees only what they can see
 ## 12. Claude behaviors
 
 ### Daily picks (6:00, per pastor, on Mac 2)
-Order: waiting replies (pinned) → promises due → prayer check-backs → birthdays/anniversaries → unacknowledged life events → missed Sundays → most overdue vs rhythm → stale field worth asking about. Max 3 plus pinned, except Mondays, when the app adds everyone in the care pool. Never the same person two days running unless they're waiting or were left untouched on Monday's list. Respect snoozes and `do_not_text`.
+Order: waiting replies (pinned) → promises due → prayer check-backs → birthdays/anniversaries → unacknowledged life events → most overdue vs rhythm → stale field worth asking about. No daily cap: see "The whole list, all week" (§9). Respect snoozes and `do_not_text`.
 
 ### Openers
 Follow the pastor's voice profile and §12a. Under 160 chars. Usually a question. Match closeness. Use only true, non-sensitive context. Stale fields are good openers ("Still in Romans? What's stood out?"). Never mention sensitive content, even gently by name.
@@ -1319,7 +1318,7 @@ For Elissa, future leaders, and pastors at other churches who receive this app. 
 
 **After orientation**
 - Day 1 morning: a one-time tip card on Today: "Tap Text, change anything you want, send."
-- Day 7: "How's it going? Too many people, too few, or about right?" → adjusts their daily count. No other surveys.
+- No surveys. (The Day 7 "how many a day?" question went away with the daily cap.)
 - Settings → "Walk me through it again" replays any part.
 
 **For the person setting them up (admin)**
@@ -1473,7 +1472,7 @@ One page, approved by the board, covering:
 - [ ] Edited drafts are saved to `draft_edits` and show up in the next voice-profile refresh
 
 ### Change log 2026-12-10 (Roy)
-- **No manual Sunday attendance.** The "Who was here?" Sunday tab and the `mark_attended` tool are gone. Each profile has **Comes:** Weekly / 2–3× a month / Monthly / Every few months / Holidays only / Not in a year+ (`people.attend_pattern`, tool `set_attendance_pattern`). It feeds the ring and the care pool ("not in a year+" doesn't add someone to the pool). PCO kid check-ins still count when it isn't set.
+- **No manual Sunday attendance.** The "Who was here?" Sunday tab and the `mark_attended` tool are gone. Each profile has **Comes:** Weekly / 2–3× a month / Monthly / Every few months / Holidays only / Not in a year+ (`people.attend_pattern`, tool `set_attendance_pattern`). It feeds the ring and the care pool ("not in a year+" doesn't add someone to the pool). Nobody counts adults on Sundays, so nothing guesses who was or wasn't there (Roy, 2026-12-23): no "missed Sundays" reason, Care Level points, ring points or burnout flag. A kid's check-in only shows that the family is around.
 - **Contact logs can be fixed.** On a profile's timeline, swipe your own log left to remove it or right to change what it was; right after tapping Text/Call there's an Undo. Tool `undo_contact_log`. Every change and removal is in `audit_log`.
 - **Muse photos** (see §10): one optional photo per signal, private, deleted on dismiss.
 - **People clean-up** (PCO has ~10 years of names; ~120 attend). Setup → Admin → *Clean up people*: (1) bulk-archive everyone with no sign of life in N years (preview first), (2) swipe the rest, likely regulars first: right Keep (care pool), left Archive, or Fringe (in the pool, comes now and then). Possible duplicates (same name) are flagged on the card. Archived = `people.archived_at`: out of lists, picks and the care pool; never deleted; PCO sync leaves it; Undo/`sort_people undo` restores. Tools: `cleanup_queue`, `sort_people`, `archive_inactive` (confirm first).

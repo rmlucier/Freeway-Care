@@ -42,11 +42,11 @@ fun CheckinScreen(onNote: (String) -> Unit) {
         }.onFailure { list = emptyList() }
     }
     val l = list ?: return Centered { Text("Loading…") }
-    if (l.isEmpty()) return Centered { Text("Nobody to show yet. Check-ins appear after the PCO sync, or mark who was here on the Sunday tab.") }
+    if (l.isEmpty()) return Centered { Text("Nobody on your list yet.") }
     LazyColumn {
         item { SermonStepPrompt() }
         item {
-            Text(if (l.first().b("from_checkins")) "People here today" else "No check-ins today. Your people:",
+            Text("Who did you talk with today?",
                 modifier = androidx.compose.ui.Modifier.padding(16.dp))
         }
         items(l, key = { it.s("person_id") ?: "" }) { p ->

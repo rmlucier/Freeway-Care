@@ -211,6 +211,16 @@ class Repo(private val context: Context) {
         sb.postgrest.rpc("mark_not_ours", buildJsonObject { put("p_person", personId); put("p_reason", reason); put("p_note", note) })
     }
 
+    /** The swipe deck: everyone who could be on my list and isn't decided yet. Each row carries the counts. */
+    suspend fun myListDeck(limit: Int): List<JsonObject> =
+        sb.postgrest.rpc("my_list_deck", buildJsonObject { put("p_limit", limit) }).decodeList()
+
+    /** on, off, archive, kid, woman, or undo (puts back exactly what the last choice changed). */
+    suspend fun sortMyList(personId: String, choice: String) {
+        sb.postgrest.rpc("sort_my_list", buildJsonObject { put("p_person", personId); put("p_choice", choice) })
+        SyncScheduler.syncNow(context)
+    }
+
     suspend fun setAttendPattern(personId: String, pattern: String?) {
         sb.postgrest.rpc("set_attend_pattern", buildJsonObject { put("p_person", personId); put("p_pattern", pattern) })
     }

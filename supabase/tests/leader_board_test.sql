@@ -29,8 +29,8 @@ select pg_temp.check((select roles @> array['leads Tuesday men''s group','serves
   'Dave leads a group and serves on a team');
 select pg_temp.check(not exists (select 1 from leader_care() where person_id = :frank), 'just serving on a team is not a leader');
 select pg_temp.check((select signals @> array['Carrying 2 roles'] from leader_care() where person_id = :dave), 'two roles is a signal');
-select pg_temp.check((select exists (select 1 from unnest(signals) s where s like 'Here and serving every Sunday%') from leader_care() where person_id = :dave),
-  'serving every Sunday for 8+ weeks is a signal');
+select pg_temp.check((select not exists (select 1 from unnest(signals) s where s ilike '%Sunday%') from leader_care() where person_id = :dave),
+  'no guess about who was here on Sundays');
 select pg_temp.check((select opener not ilike '%group%' and opener not ilike '%team%' from leader_care() where person_id = :dave),
   'opener is about them, not their ministry');
 select pg_temp.check((select count(*) from leader_checkins() where person_id = :dave) = 1, 'Dave is due a leader check-in (Roy''s person)');

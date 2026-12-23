@@ -41,6 +41,7 @@ reset role;
 insert into attendance (person_id, service_date, source) values (:pete, current_date, 'pco_checkin'), (:parker, current_date, 'pco_checkin');
 select pg_temp.as_user(:roy);
 select pg_temp.check(exists (select 1 from sunday_checkin_list() where person_id = :pete::uuid and from_checkins), 'checked-in adult listed');
+select pg_temp.check((select count(*) from sunday_checkin_list() where mine and not from_checkins) > 0, 'a kid''s check-in doesn''t hide the rest of my people');
 insert into contact_events (person_id, pastor_id, channel, direction, source) values (:pete, :roy, 'in_person', 'out', 'manual');
 select pg_temp.check((select talked from sunday_checkin_list() where person_id = :pete::uuid), 'tap logs in-person; shows as talked');
 select pg_temp.check(not exists (select 1 from care_queue() where person_id = :pete::uuid and priority >= 7), 'talked today → not picked for being overdue');
