@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -29,13 +30,11 @@ import kotlinx.serialization.json.JsonObject
 
 /**
  * Fix someone on the Today card, without opening the profile (Roy, 2026-12-22): a rough age when there's no birthday
- * ("he's like 4": under-16s leave the list), and the same sliders as the profile.
+ * (or just "under 16"), and the same sliders as the profile.
  */
 @Composable
 fun AdjustPanel(personId: String, onChanged: () -> Unit) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val edit = remember { ProfileEdit(ctx) }
     var person by remember(personId) { mutableStateOf<JsonObject?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
@@ -45,26 +44,46 @@ fun AdjustPanel(personId: String, onChanged: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = Space.s)) {
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         val p = person ?: return@Column
-        val guess = ProfileEdit.roughAge(p.s("birthdate"), p.s("estimated_birthdate"))
-        if (p.s("birthdate") == null || guess != null) {
-            val save: (Int?) -> Unit = { age ->
-                scope.launch {
-                    runCatching { edit.setRoughAge(personId, age) }
-                        .onSuccess { error = null; reload++; onChanged() }
-                        .onFailure { error = "Couldn't save the age. Check your signal and try again." }
-                }
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Text("A kid? Tap about how old", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                if (guess != null) TextButton(onClick = { save(null) }) { Text("Clear") }
-            }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                (0..17).forEach { age ->
-                    FilterChip(selected = guess == age, onClick = { save(age) }, label = { Text(if (age == 0) "Baby" else "$age") })
-                }
-            }
-            Text("Under 16 comes off this list.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        KidControl(personId, p) { reload++; onChanged() }
         ProfileSliders(personId, p.s("attend_pattern"), p.s("path_stage"))
+    }
+}
+
+/**
+ * Mark someone as a kid when there's no real birthday on file (Roy, 2026-12-23: "I have no idea his age").
+ * One tap is enough; a rough age is optional. Shows nothing for people with a real birthday.
+ */
+@Composable
+fun KidControl(personId: String, p: JsonObject, onChanged: () -> Unit) {
+    val guess = ProfileEdit.roughAge(p.s("birthdate"), p.s("estimated_birthdate"))
+    if (p.s("birthdate") != null && guess == null) return
+    val unknown = guess != null && p.s("kid_age_unknown") == "true"
+    val ctx = LocalContext.current
+    val edit = remember { ProfileEdit(ctx) }
+    val scope = rememberCoroutineScope()
+    var error by remember(personId) { mutableStateOf<String?>(null) }
+    var agesOpen by remember(personId) { mutableStateOf(false) }
+    val save: (suspend () -> Unit) -> Unit = { change ->
+        scope.launch {
+            runCatching { change() }.onSuccess { error = null; agesOpen = false; onChanged() }
+                .onFailure { error = "Couldn't save. Check your signal and try again." }
+        }
+    }
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            if (guess == null) OutlinedButton(onClick = { save { edit.setUnder16(personId) } }) { Text("Under 16: off my list") }
+            else {
+                Text(if (unknown) "Under 16" else "About $guess", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                TextButton(onClick = { save { edit.setRoughAge(personId, null) } }) { Text("Undo") }
+            }
+            TextButton(onClick = { agesOpen = !agesOpen }) { Text("Set rough age") }
+        }
+        if (agesOpen) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            (0..17).forEach { age ->
+                FilterChip(selected = guess == age && !unknown, onClick = { save { edit.setRoughAge(personId, age) } },
+                    label = { Text(if (age == 0) "Baby" else "$age") })
+            }
+        }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
     }
 }

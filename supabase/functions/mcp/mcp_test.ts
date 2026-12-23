@@ -189,9 +189,13 @@ Deno.test("rough age: a guess is a minor's age, never a birthday", async () => {
     assert(!r.isError, r.text);
     const p = await call("roy", "get_person", { person: gary, include_care: false });
     assertEquals([p.data.basics.age, p.data.basics.age_is_estimate, p.data.basics.birthdate], [4, true, null], p.text);
+    const u = await call("roy", "update_person", { person: gary, under_16: true });
+    assert(!u.isError, u.text);
+    const q = await call("roy", "get_person", { person: gary, include_care: false });
+    assertEquals([q.data.basics.age, q.data.basics.birthdate], ["under 16, exact age unknown", null], q.text);
     const real = await call("roy", "update_person", { person: "Mark Mockup", rough_age: 4 });
     assert(real.isError, "a real birthday is never overwritten");
-  } finally { await sql`update people set birthdate = '1990-04-04', estimated_birthdate = null where id = ${gary}`; }
+  } finally { await sql`update people set birthdate = '1990-04-04', estimated_birthdate = null, kid_age_unknown = false where id = ${gary}`; }
 });
 
 Deno.test("flags sent as text are honored, unclear ones refused", async () => {

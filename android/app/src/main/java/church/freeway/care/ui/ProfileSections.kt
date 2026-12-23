@@ -72,7 +72,7 @@ fun ContactSection(id: String, p: JsonObject, onChanged: () -> Unit) {
     val rows = listOf(
         F("phone_e164", "Phone", KeyboardType.Phone) to p.s("phone_e164")?.let(::prettyPhone),
         F("email", "Email", KeyboardType.Email) to p.s("email"),
-        F("birthdate", "Birthday", date = true) to (birthday ?: guess?.let { "About $it (a guess)" }),
+        F("birthdate", "Birthday", date = true) to (birthday ?: guess?.let { if (p.s("kid_age_unknown") == "true") "Under 16 (age unknown)" else "About $it (a guess)" }),
         F("nickname", "Goes by") to p.s("nickname"),
         F("first_name", "First name") to p.s("first_name"),
         F("last_name", "Last name") to p.s("last_name"),

@@ -82,6 +82,7 @@ fun PersonScreen(id: String, onNote: (String) -> Unit, onOpenPerson: (String) ->
                         }
                     }
                 }
+                KidControl(id, p, reloadPerson)
                 // Where they're at: drag by feel, saves on release. Tap the heading to fold it away (remembered).
                 var slidersOpen by rememberSaveable { mutableStateOf(true) }
                 TextButton(onClick = { slidersOpen = !slidersOpen }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
